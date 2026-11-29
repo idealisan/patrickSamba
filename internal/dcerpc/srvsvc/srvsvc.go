@@ -9,6 +9,7 @@ package srvsvc
 import (
 	"encoding/binary"
 	"fmt"
+	"log/slog"
 
 	"github.com/idealisan/patrickSamba/internal/dcerpc"
 )
@@ -58,6 +59,10 @@ type Handler struct {
 	ServerComment string // sv101_comment
 	MajorVersion  uint32
 	MinorVersion  uint32
+
+	// Logger 记录 DCERPC 调用细节，用于定位「点服务器 IP 列不出共享」
+	// 这类只在 Finder / 资源管理器里出现、单测抓不到的问题。
+	Logger *slog.Logger
 }
 
 // NewHandler 创建 srvsvc Handler。lister 提供要对外宣告的共享列表。
@@ -68,7 +73,15 @@ func NewHandler(lister dcerpc.ShareLister) *Handler {
 		ServerComment: "stupidSamba",
 		MajorVersion:  10,
 		MinorVersion:  0,
+		Logger:        slog.Default(),
 	}
+}
+
+func (h *Handler) log() *slog.Logger {
+	if h.Logger != nil {
+		return h.Logger
+	}
+	return slog.Default()
 }
 
 // Handle 实现 dcerpc.Handler：解析一个完整 PDU 并返回响应 PDU。
@@ -102,6 +115,7 @@ func (h *Handler) handleBind(pdu *dcerpc.PDU) []byte {
 }
 
 func (h *Handler) handleRequest(pdu *dcerpc.PDU) ([]byte, error) {
+	h.log().Debug("srvsvc: 收到 DCERPC 请求", "opnum", pdu.Opnum, "call_id", pdu.CallID)
 	switch pdu.Opnum {
 	case opnumNetShareEnumAll:
 		return h.netShareEnumAll(pdu)
@@ -120,10 +134,15 @@ func (h *Handler) handleRequest(pdu *dcerpc.PDU) ([]byte, error) {
 func (h *Handler) netShareEnumAll(pdu *dcerpc.PDU) ([]byte, error) {
 	req, err := decodeEnumAllReq(pdu.Stub)
 	if err != nil {
+		h.log().Warn("srvsvc: NetrShareEnum 请求解码失败", "err", err)
 		return dcerpc.MarshalFault(pdu.CallID, dcerpc.NCAStatusProtocolError), nil
 	}
+	h.log().Debug("srvsvc: NetrShareEnum", "level", req.Level,
+		"has_resume", req.HasResume, "resume", req.Resume)
 	if req.Level != 0 && req.Level != 1 {
 		// 不支持的 level：返回 WERR_NOT_SUPPORTED，容器指针置空。
+		// Finder/资源管理器若用 level 2 枚举，就会在这里被拒 —— 真机排查靠这条日志。
+		h.log().Warn("srvsvc: NetrShareEnum level 不支持", "level", req.Level)
 		return marshalEnumAllResp(pdu.CallID, req.Level, req.HasResume, nil, werrNotSupported), nil
 	}
 	all := h.Lister.Shares()
@@ -136,7 +155,17 @@ func (h *Handler) netShareEnumAll(pdu *dcerpc.PDU) ([]byte, error) {
 		}
 		entries = append(entries, e)
 	}
+	h.log().Debug("srvsvc: NetrShareEnum 响应", "level", req.Level,
+		"entries", len(entries), "shares", shareNames(entries), "werr", werrOK)
 	return marshalEnumAllResp(pdu.CallID, req.Level, req.HasResume, entries, werrOK), nil
+}
+
+func shareNames(entries []dcerpc.ShareEntry) []string {
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.Name)
+	}
+	return out
 }
 
 type enumAllReq struct {
