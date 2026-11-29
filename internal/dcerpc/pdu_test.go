@@ -40,7 +40,7 @@ func TestMarshalBindAckRoundTrip(t *testing.T) {
 }
 
 func TestMarshalFaultRoundTrip(t *testing.T) {
-	b := MarshalFault(0x9, NCAStatusOpRangeError)
+	b := MarshalFault(0x9, 7, NCAStatusOpRangeError)
 	pdu, err := ParsePDU(b)
 	if err != nil {
 		t.Fatalf("ParsePDU: %v", err)
@@ -54,17 +54,23 @@ func TestMarshalFaultRoundTrip(t *testing.T) {
 	if pdu.CallID != 0x9 {
 		t.Errorf("CallID = %#x", pdu.CallID)
 	}
+	if pdu.ContextID != 7 {
+		t.Errorf("ContextID = %d, want 7（必须回显请求 context）", pdu.ContextID)
+	}
 }
 
 func TestMarshalResponseRoundTrip(t *testing.T) {
 	stub := []byte{0xAA, 0xBB, 0xCC, 0xDD, 0x01, 0x02}
-	b := MarshalResponse(0x42, stub)
+	b := MarshalResponse(0x42, 7, stub)
 	pdu, err := ParsePDU(b)
 	if err != nil {
 		t.Fatalf("ParsePDU: %v", err)
 	}
 	if pdu.PType != PTYPEResponse {
 		t.Errorf("PType = %d", pdu.PType)
+	}
+	if pdu.ContextID != 7 {
+		t.Errorf("ContextID = %d, want 7（必须回显请求 context）", pdu.ContextID)
 	}
 	if len(pdu.Stub) != len(stub) || pdu.Stub[0] != 0xAA {
 		t.Errorf("Stub 往返失败: %v", pdu.Stub)
@@ -205,5 +211,73 @@ func TestNegotiateResultsFromCapture(t *testing.T) {
 func TestParsePDUTooShort(t *testing.T) {
 	if _, err := ParsePDU([]byte{1, 2, 3}); err == nil {
 		t.Error("短输入应当报错")
+	}
+}
+
+// TestParseAlterContextBody：alter_context 的 body 与 bind 同形。
+// 之前只解析公共头，ContextElems 为空，调用方误判为 malformed bind 回 bind_nak。
+func TestParseAlterContextBody(t *testing.T) {
+	b := append([]byte(nil), smbclientBind...)
+	b[2] = PTYPEAlterContext
+	pdu, err := ParsePDU(b)
+	if err != nil {
+		t.Fatalf("ParsePDU: %v", err)
+	}
+	if pdu.PType != PTYPEAlterContext {
+		t.Errorf("PType = %d, want 14", pdu.PType)
+	}
+	if len(pdu.ContextElems) != 2 {
+		t.Fatalf("ContextElems = %d, want 2（body 必须按 bind 解析）", len(pdu.ContextElems))
+	}
+}
+
+func TestMarshalAlterContextRespType(t *testing.T) {
+	xfer := TransferSyntax{UUID: NDR32TransferSyntax, Version: NDR32TransferVersion}
+	out := MarshalAlterContextResp(0x2a, "", []Result{{Result: ResultAcceptance, Syntax: xfer}}, 4280, 0x1234)
+	if out[2] != PTYPEAlterContextResp {
+		t.Fatalf("PTYPE = %d, want 15 (alter_context_resp)", out[2])
+	}
+	pdu, err := ParsePDU(out)
+	if err != nil {
+		t.Fatalf("ParsePDU: %v", err)
+	}
+	if pdu.PType != PTYPEAlterContextResp || pdu.CallID != 0x2a || len(pdu.Results) != 1 {
+		t.Errorf("应答解析错误: %+v", pdu)
+	}
+}
+
+// TestParsePDUHonoursDrep：公共头三个字段按 packed_drep 端序读，不再硬编码小端。
+func TestParsePDUHonoursDrep(t *testing.T) {
+	b := []byte{
+		5, 0, PTYPERequest, 0x03,
+		0x00, 0, 0, 0, // packed_drep 高半字节 0 → 大端
+		0, 28, // frag_length = 28（大端）
+		0, 0, // auth_length
+		0, 0, 0, 0x42, // call_id = 0x42（大端）
+		0, 0, 0, 8, // alloc_hint
+		0, 5, // context_id
+		0, 15, // opnum
+		1, 2, 3, 4, // stub
+	}
+	pdu, err := ParsePDU(b)
+	if err != nil {
+		t.Fatalf("ParsePDU: %v", err)
+	}
+	if pdu.FragLength != 28 || pdu.CallID != 0x42 {
+		t.Errorf("FragLength=%d CallID=%#x, want 28/0x42", pdu.FragLength, pdu.CallID)
+	}
+	if pdu.ContextID != 5 || pdu.Opnum != 15 {
+		t.Errorf("ContextID=%d Opnum=%d, want 5/15", pdu.ContextID, pdu.Opnum)
+	}
+	if string(pdu.Stub) != string([]byte{1, 2, 3, 4}) {
+		t.Errorf("Stub = %v", pdu.Stub)
+	}
+}
+
+func TestRejectInvalidDrep(t *testing.T) {
+	b := append([]byte(nil), smbclientBind...)
+	b[4] = 0x20
+	if _, err := ParsePDU(b); err == nil {
+		t.Error("非法 packed_drep 应报错")
 	}
 }

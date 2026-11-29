@@ -240,11 +240,17 @@ func ParsePDU(b []byte) (*PDU, error) {
 		VersionMinor: b[1],
 		PType:        b[2],
 		PFCFlags:     b[3],
-		FragLength:   binary.LittleEndian.Uint16(b[8:10]),
-		AuthLength:   binary.LittleEndian.Uint16(b[10:12]),
-		CallID:       binary.LittleEndian.Uint32(b[12:16]),
 	}
 	copy(h.PackedDrep[:], b[4:8])
+	// 公共头里的三个多字节字段同样受 packed_drep 字节序约束（C706 §14.1.1）。
+	// 之前硬编码小端，与 h.ByteOrder() 不一致；大端客户端会解析错。
+	if nibble := h.PackedDrep[0] >> 4; nibble != 0 && nibble != 1 {
+		return nil, fmt.Errorf("dcerpc: packed_drep 字节序非法: %#x", h.PackedDrep[0])
+	}
+	order := h.ByteOrder()
+	h.FragLength = order.Uint16(b[8:10])
+	h.AuthLength = order.Uint16(b[10:12])
+	h.CallID = order.Uint32(b[12:16])
 
 	if h.Version != 5 {
 		return nil, fmt.Errorf("dcerpc: 不支持的 rpc_vers=%d（仅支持 5）", h.Version)
@@ -258,7 +264,6 @@ func ParsePDU(b []byte) (*PDU, error) {
 
 	pdu := &PDU{Header: h}
 	body := b[headerSize:]
-	order := h.ByteOrder()
 
 	switch h.PType {
 	case PTYPERequest:
@@ -316,8 +321,21 @@ func ParsePDU(b []byte) (*PDU, error) {
 		pdu.CancelCnt = body[6]
 		pdu.Status = order.Uint32(body[8:12])
 	case PTYPEAlterContext, PTYPEAlterContextResp:
-		// 本实现暂不主动发起，但能解析公共头以确认类型。
-		_ = body
+		// alter_context / alter_context_resp 的 body 与 bind / bind_ack 线格式相同
+		// （C706 §12.6.4.2）。之前只解析公共头，导致 ContextElems 为空，
+		// 调用方误判为 malformed bind 而回 bind_nak。
+		var p *PDU
+		var err error
+		if h.PType == PTYPEAlterContextResp {
+			p, err = parseBindAck(body, order)
+		} else {
+			p, err = parseBind(body, order)
+		}
+		if err != nil {
+			return nil, err
+		}
+		*pdu = *p
+		pdu.Header = h // 保留原始 PTYPE（14/15）
 	default:
 		return nil, fmt.Errorf("dcerpc: 未知 PTYPE=%d", h.PType)
 	}
@@ -424,6 +442,34 @@ func NewHeader(ptype uint8, callID uint32) Header {
 	}
 }
 
+// MarshalBind 构造 bind PDU（C706 §12.6.3 / MS-RPCE §2.2.2.5）。
+// 注意 bind 的 body 只有 max_xmit / max_recv / assoc_group_id / p_context_elem
+// 列表头，**没有 sec_addr**（那是 bind_ack 才有的字段）；与 Windows 抓包一致。
+func MarshalBind(callID uint32, maxFrag uint16, contexts []ContextElem) []byte {
+	body := make([]byte, 0, 64)
+	body = append(body, le16(maxFrag)...)
+	body = append(body, le16(maxFrag)...)
+	body = append(body, le32(0)...) // assoc_group_id：请求分配
+	body = append(body, byte(len(contexts)), 0, 0, 0)
+	for _, e := range contexts {
+		body = append(body, le16(e.ContextID)...)
+		body = append(body, byte(len(e.TransferSyntaxes)), 0)
+		body = append(body, e.AbstractSyntaxUUID[:]...)
+		body = append(body, le32(e.AbstractSyntaxVer)...)
+		for _, ts := range e.TransferSyntaxes {
+			body = append(body, ts.UUID[:]...)
+			body = append(body, le32(ts.Version)...)
+		}
+	}
+
+	h := NewHeader(PTYPEBind, callID)
+	out := make([]byte, headerSize, headerSize+len(body))
+	putHeader(out, h)
+	binary.LittleEndian.PutUint16(out[8:10], uint16(headerSize+len(body)))
+	binary.LittleEndian.PutUint32(out[12:16], callID)
+	return append(out, body...)
+}
+
 // MarshalBindAck 构造 bind_ack（C706 §12.6.4.4 / MS-RPCE §2.2.2.4）。
 //
 // secAddr 形如 `\PIPE\srvsvc`，**不要**自带 NUL —— 本函数负责补上，
@@ -475,6 +521,27 @@ func MarshalBindAck(callID uint32, secAddr string, results []Result, maxFrag uin
 	return out
 }
 
+// MarshalAlterContextResp 构造 alter_context_resp。线与 bind_ack 完全相同，
+// 只有公共头 PTYPE 不同（C706 §12.6.4 / Manticore rpcserver.go:394-399）。
+// alter_context 没有 nak PDU，畸形请求应回 fault。
+func MarshalAlterContextResp(callID uint32, secAddr string, results []Result, maxFrag uint16, assocGroup uint32) []byte {
+	out := MarshalBindAck(callID, secAddr, results, maxFrag, assocGroup)
+	out[2] = PTYPEAlterContextResp
+	return out
+}
+
+// PeekCallID 从原始 PDU 里取 call_id，用于 ParsePDU 失败时仍能配对 fault。
+func PeekCallID(b []byte) uint32 {
+	if len(b) < headerSize {
+		return 0
+	}
+	var order binary.ByteOrder = binary.LittleEndian
+	if (b[4]>>4)&0x0F == 0 {
+		order = binary.BigEndian
+	}
+	return order.Uint32(b[12:16])
+}
+
 // MarshalBindNak 构造 bind_nak（MS-RPCE §2.2.2.6），reason 为 provider 拒绝原因。
 func MarshalBindNak(callID uint32, reason uint16) []byte {
 	body := append(le16(reason), le16(0)...) // reason + protocol-major-version(0)
@@ -490,10 +557,11 @@ func MarshalBindNak(callID uint32, reason uint16) []byte {
 }
 
 // MarshalResponse 用给定 stub 构造 response PDU（小端 NDR32）。
-func MarshalResponse(callID uint32, stub []byte) []byte {
+// contextID 必须回显请求的 presentation context，客户端按它配对响应。
+func MarshalResponse(callID uint32, contextID uint16, stub []byte) []byte {
 	body := make([]byte, 0, 8+len(stub))
 	body = append(body, le32(uint32(len(stub)))...) // alloc_hint
-	body = append(body, le16(0)...)                 // context_id
+	body = append(body, le16(contextID)...)         // context_id
 	body = append(body, 0)                          // cancel_count
 	body = append(body, 0)                          // reserved
 	body = append(body, stub...)
@@ -529,13 +597,14 @@ func MarshalRequest(callID uint32, contextID uint16, opnum uint16, stub []byte) 
 }
 
 // MarshalFault 构造 fault PDU（MS-RPCE §2.2.2.12），status 为 NCA 状态码。
-func MarshalFault(callID uint32, status uint32) []byte {
+// contextID 同样必须回显请求 context，否则客户端会丢弃这条 fault。
+func MarshalFault(callID uint32, contextID uint16, status uint32) []byte {
 	body := make([]byte, 0, 12)
-	body = append(body, le32(12)...)     // alloc_hint
-	body = append(body, le16(0)...)      // context_id
-	body = append(body, 0)               // cancel_count
-	body = append(body, 0)               // reserved
-	body = append(body, le32(status)...) // status（NCA 码）
+	body = append(body, le32(12)...)        // alloc_hint
+	body = append(body, le16(contextID)...) // context_id
+	body = append(body, 0)                  // cancel_count
+	body = append(body, 0)                  // reserved
+	body = append(body, le32(status)...)    // status（NCA 码）
 
 	h := NewHeader(PTYPEFault, callID)
 	h.FragLength = uint16(headerSize + len(body))

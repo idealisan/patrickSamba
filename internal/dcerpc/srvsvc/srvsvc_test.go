@@ -22,6 +22,55 @@ func sampleShares() []dcerpc.ShareEntry {
 	}
 }
 
+// bindPDU 构造一次真实的 srvsvc bind（context 0，NDR32）。
+func bindPDU(callID uint32) []byte {
+	return dcerpc.MarshalBind(callID, 4280, []dcerpc.ContextElem{{
+		ContextID:          0,
+		AbstractSyntaxUUID: srvsvcUUID,
+		AbstractSyntaxVer:  3,
+		TransferSyntaxes: []dcerpc.TransferSyntax{{
+			UUID:    dcerpc.NDR32TransferSyntax,
+			Version: dcerpc.NDR32TransferVersion,
+		}},
+	}})
+}
+
+// alterContextPDU 把 bind 的 PTYPE 改成 14，body 线格式完全相同。
+func alterContextPDU(callID uint32, ctxID uint16) []byte {
+	b := dcerpc.MarshalBind(callID, 4280, []dcerpc.ContextElem{{
+		ContextID:          ctxID,
+		AbstractSyntaxUUID: srvsvcUUID,
+		AbstractSyntaxVer:  3,
+		TransferSyntaxes: []dcerpc.TransferSyntax{{
+			UUID:    dcerpc.NDR32TransferSyntax,
+			Version: dcerpc.NDR32TransferVersion,
+		}},
+	}})
+	b[2] = dcerpc.PTYPEAlterContext
+	return b
+}
+
+// setRequestContext 改写 request PDU 的 context_id（公共头 16 字节 + body 偏移 4）。
+func setRequestContext(req []byte, ctxID uint16) {
+	binary.LittleEndian.PutUint16(req[20:22], ctxID)
+}
+
+// newBoundHandler 走真实 bind 流程创建一个已绑定 context 0 的 Handler。
+// association 状态引入后，未 bind 直接请求必须回 context_mismatch。
+func newBoundHandler(t *testing.T) *Handler {
+	t.Helper()
+	h := NewHandler(fakeLister{sampleShares()})
+	resp, err := h.Handle(bindPDU(99))
+	if err != nil {
+		t.Fatalf("bind: %v", err)
+	}
+	pdu, err := dcerpc.ParsePDU(resp)
+	if err != nil || pdu.PType != dcerpc.PTYPEBindAck {
+		t.Fatalf("bind 应答 = %v, err = %v", pdu, err)
+	}
+	return h
+}
+
 // ---- 请求构造（测试用，与 dcerpc.MarshalRequest 配合） ----
 
 // buildEnumAllReq 复刻 smbclient 真实发出的 NetrShareEnum 请求布局
@@ -174,7 +223,7 @@ func TestDecodeEnumAllReqFromCapture(t *testing.T) {
 // ---- 测试 ----
 
 func TestNetShareEnumAllLevel1(t *testing.T) {
-	h := NewHandler(fakeLister{sampleShares()})
+	h := newBoundHandler(t)
 	resp, _ := h.Handle(buildEnumAllReq(1, 1))
 	pdu, err := dcerpc.ParsePDU(resp)
 	if err != nil {
@@ -202,7 +251,7 @@ func TestNetShareEnumAllLevel1(t *testing.T) {
 }
 
 func TestNetShareEnumAllLevel0(t *testing.T) {
-	h := NewHandler(fakeLister{sampleShares()})
+	h := newBoundHandler(t)
 	resp, _ := h.Handle(buildEnumAllReq(2, 0))
 	pdu, _ := dcerpc.ParsePDU(resp)
 	level, entries, werr := decodeEnumAllResp(t, pdu.Stub)
@@ -215,7 +264,7 @@ func TestNetShareEnumAllLevel0(t *testing.T) {
 }
 
 func TestNetShareEnumAllUnsupportedLevel(t *testing.T) {
-	h := NewHandler(fakeLister{sampleShares()})
+	h := newBoundHandler(t)
 	resp, _ := h.Handle(buildEnumAllReq(3, 2))
 	pdu, _ := dcerpc.ParsePDU(resp)
 	_, entries, werr := decodeEnumAllResp(t, pdu.Stub)
@@ -228,7 +277,7 @@ func TestNetShareEnumAllUnsupportedLevel(t *testing.T) {
 }
 
 func TestUnknownOpnumReturnsFault(t *testing.T) {
-	h := NewHandler(fakeLister{sampleShares()})
+	h := newBoundHandler(t)
 	req := dcerpc.MarshalRequest(9, 0, 99, []byte{0x01, 0x02})
 	resp, _ := h.Handle(req)
 	pdu, err := dcerpc.ParsePDU(resp)
@@ -244,7 +293,7 @@ func TestUnknownOpnumReturnsFault(t *testing.T) {
 }
 
 func TestNetShareGetInfo(t *testing.T) {
-	h := NewHandler(fakeLister{sampleShares()})
+	h := newBoundHandler(t)
 
 	// 找到存在的共享。
 	resp, _ := h.Handle(buildGetInfoReq(4, "public", 1))
@@ -267,7 +316,7 @@ func TestNetShareGetInfo(t *testing.T) {
 }
 
 func TestNetServerGetInfo101(t *testing.T) {
-	h := NewHandler(fakeLister{sampleShares()})
+	h := newBoundHandler(t)
 	h.ServerName = "STUPIDSAMBA"
 	h.ServerComment = "my server"
 	resp, _ := h.Handle(buildServerGetInfoReq(6, 101))
@@ -288,7 +337,7 @@ func TestNetServerGetInfo101(t *testing.T) {
 }
 
 func TestPipeIntegration(t *testing.T) {
-	h := NewHandler(fakeLister{sampleShares()})
+	h := newBoundHandler(t)
 	pipe, err := dcerpc.OpenPipe("srvsvc", h)
 	if err != nil {
 		t.Fatalf("OpenPipe: %v", err)
@@ -322,7 +371,7 @@ func TestPipeIntegration(t *testing.T) {
 // TestPipeReadAll 覆盖 server 层的实际用法：Write 之后用 io.ReadAll 一次读完。
 // Read 在缓冲取空后必须返回 io.EOF，否则 io.ReadAll 会死循环。
 func TestPipeReadAll(t *testing.T) {
-	h := NewHandler(fakeLister{sampleShares()})
+	h := newBoundHandler(t)
 	pipe, err := dcerpc.OpenPipe("srvsvc", h)
 	if err != nil {
 		t.Fatalf("OpenPipe: %v", err)
@@ -349,17 +398,109 @@ func TestPipeReadAll(t *testing.T) {
 	}
 }
 
+// TestRequestOnUnboundContextFaults：未 bind 的 context 必须回 context_mismatch，
+// 不能像以前那样照常处理再按 context 0 回包。
+func TestRequestOnUnboundContextFaults(t *testing.T) {
+	h := newBoundHandler(t)
+	req := buildEnumAllReq(120, 1)
+	setRequestContext(req, 3)
+	resp, err := h.Handle(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pdu, err := dcerpc.ParsePDU(resp)
+	if err != nil {
+		t.Fatalf("ParsePDU: %v", err)
+	}
+	if pdu.PType != dcerpc.PTYPEFault {
+		t.Fatalf("PType = %d, want fault", pdu.PType)
+	}
+	if pdu.Status != dcerpc.NCAStatusContextMismatch {
+		t.Errorf("status = %#x, want context_mismatch", pdu.Status)
+	}
+	if pdu.ContextID != 3 {
+		t.Errorf("context_id = %d, want 3（必须回显）", pdu.ContextID)
+	}
+}
+
+// TestAlterContextAddsContext：alter_context 只追加 context，回 15 而非 12，
+// 随后新 context 的请求能正常处理并回显其 context_id。
+func TestAlterContextAddsContext(t *testing.T) {
+	h := newBoundHandler(t)
+	resp, err := h.Handle(alterContextPDU(121, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ack, err := dcerpc.ParsePDU(resp)
+	if err != nil {
+		t.Fatalf("ParsePDU alter_context_resp: %v", err)
+	}
+	if ack.PType != dcerpc.PTYPEAlterContextResp {
+		t.Fatalf("PType = %d, want 15 (alter_context_resp)", ack.PType)
+	}
+	if len(ack.Results) != 1 || ack.Results[0].Result != dcerpc.ResultAcceptance {
+		t.Fatalf("results = %+v, want 1 acceptance", ack.Results)
+	}
+
+	req := buildEnumAllReq(122, 1)
+	setRequestContext(req, 1)
+	resp2, err := h.Handle(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := dcerpc.ParsePDU(resp2)
+	if err != nil {
+		t.Fatalf("ParsePDU response: %v", err)
+	}
+	if out.PType != dcerpc.PTYPEResponse || out.ContextID != 1 {
+		t.Errorf("PType=%d ContextID=%d, want response/1", out.PType, out.ContextID)
+	}
+}
+
+// TestAlterContextAllRejectedKeepsBinding：alter_context 全拒也不能丢掉原绑定。
+func TestAlterContextAllRejectedKeepsBinding(t *testing.T) {
+	h := newBoundHandler(t)
+	bad := dcerpc.MarshalBind(123, 4280, []dcerpc.ContextElem{{
+		ContextID:          2,
+		AbstractSyntaxUUID: dcerpc.UUID{},
+		AbstractSyntaxVer:  1,
+		TransferSyntaxes: []dcerpc.TransferSyntax{{
+			UUID: dcerpc.NDR32TransferSyntax, Version: dcerpc.NDR32TransferVersion,
+		}},
+	}})
+	bad[2] = dcerpc.PTYPEAlterContext
+	resp, err := h.Handle(bad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ack, _ := dcerpc.ParsePDU(resp)
+	if ack.PType != dcerpc.PTYPEAlterContextResp {
+		t.Fatalf("PType = %d, want 15（全拒也要 alter_context_resp）", ack.PType)
+	}
+	if len(ack.Results) != 1 || ack.Results[0].Result != dcerpc.ResultProviderReject {
+		t.Fatalf("results = %+v, want 1 provider_reject", ack.Results)
+	}
+	// 原有 context 0 仍然可用。
+	out, err := h.Handle(buildEnumAllReq(124, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := dcerpc.ParsePDU(out); p.PType != dcerpc.PTYPEResponse {
+		t.Errorf("alter_context 全拒后 context 0 失效: PType=%d", p.PType)
+	}
+}
+
 // TestPipeTransactTruncate 验证 maxOut 截断不会丢字节：
 // NetShareEnumAll 的响应通常超过客户端首个 READ 缓冲，剩余部分必须还能取到。
 func TestPipeTransactTruncate(t *testing.T) {
-	h := NewHandler(fakeLister{sampleShares()})
+	h := newBoundHandler(t)
 	pipe, err := dcerpc.OpenPipe("srvsvc", h)
 	if err != nil {
 		t.Fatalf("OpenPipe: %v", err)
 	}
 
 	// 先量一次完整响应长度。
-	full, err := dcerpc.OpenPipe("srvsvc", NewHandler(fakeLister{sampleShares()}))
+	full, err := dcerpc.OpenPipe("srvsvc", newBoundHandler(t))
 	if err != nil {
 		t.Fatalf("OpenPipe: %v", err)
 	}

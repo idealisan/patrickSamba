@@ -57,9 +57,10 @@ var ErrMoreData = errors.New("dcerpc: 管道响应超出输出缓冲")
 
 // NCA 状态码（MS-RPCE §3.1.1.1 / C706 §13.2.4.1），用于 fault PDU。
 const (
-	NCAStatusOpRangeError  uint32 = 0x1c010002 // nca_op_rng_error：不支持的 opnum
-	NCAStatusProtocolError uint32 = 0x1c010003
-	NCAStatusFault         uint32 = 0x1c000001 // nca_fault
+	NCAStatusOpRangeError    uint32 = 0x1c010002 // nca_op_rng_error：不支持的 opnum
+	NCAStatusProtocolError   uint32 = 0x1c010003
+	NCAStatusFault           uint32 = 0x1c000001 // nca_fault
+	NCAStatusContextMismatch uint32 = 0x1c00001a // nca_s_fault_context_mismatch（MS-RPCE）
 )
 
 type pipe struct {
@@ -112,8 +113,8 @@ func (p *pipe) writeLocked(b []byte) (int, error) {
 		copy(pdu, p.inBuf[:fl])
 		out, err := p.handler.Handle(pdu)
 		if err != nil {
-			// 兜底：解析彻底失败时回一个 fault（call_id 取 0，不致命）。
-			out = MarshalFault(0, NCAStatusFault)
+			// 兜底：解析彻底失败时回一个 fault（此时无 context 可用，回 0）。
+			out = MarshalFault(0, 0, NCAStatusFault)
 		}
 		if len(out) > 0 {
 			p.outBuf = append(p.outBuf, out...)
