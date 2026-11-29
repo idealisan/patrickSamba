@@ -122,8 +122,9 @@ func TestBuildMatchIsWellFormed(t *testing.T) {
 	}
 	s := string(b)
 	for _, want := range []string{
-		ActionProbeMatch, "wsd:ProbeMatch", "urn:uuid:dev-uuid",
-		"http://192.168.1.5:5357/dev-uuid", "wsdp:Device pub:Computer",
+		ActionProbeMatch, "wsd:ProbeMatches", "wsd:ProbeMatch",
+		"urn:uuid:dev-uuid", "http://192.168.1.5:5357/dev-uuid",
+		"wsdp:Device pub:Computer", "wsd:AppSequence", anonymousAddress,
 	} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("应答里应当包含 %q，实际:\n%s", want, s)

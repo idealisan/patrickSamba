@@ -36,17 +36,27 @@ const (
 
 // Action URI（WS-Discovery §5）。
 const (
-	ActionProbe        = nsDisc + "/Probe"
-	ActionProbeMatch   = nsDisc + "/ProbeMatch"
+	ActionProbe = nsDisc + "/Probe"
+	// 应答的 Action 是**复数** ProbeMatches / ResolveMatches（WS-Discovery §5.3、
+	// MS-WSD 的 ProbeMatches Message 示例）。写成单数会被 Windows WSDAPI 拒收。
+	ActionProbeMatch   = nsDisc + "/ProbeMatches"
 	ActionResolve      = nsDisc + "/Resolve"
-	ActionResolveMatch = nsDisc + "/ResolveMatch"
+	ActionResolveMatch = nsDisc + "/ResolveMatches"
 	ActionHello        = nsDisc + "/Hello"
 	ActionBye          = nsDisc + "/Bye"
 )
 
-// discoveryAddress 是组播报文里 wsa:To / wsa:ReplyTo 用的约定地址
-// （WS-Discovery §5.2：匿名端点）。
+// discoveryAddress 是 Probe 请求里 wsa:To 用的约定地址（WS-Discovery §5.2）。
 const discoveryAddress = "urn:schemas-xmlsoap-org:ws:2005:04:discovery"
+
+// anonymousAddress 是 ProbeMatches / ResolveMatches 的 wsa:To。
+//
+// 我们用的是 WS-Addressing 2004/08（nsAddr），所以匿名端点 URI 必须是
+// nsAddr + "/role/anonymous"；不能写 WS-Discovery 1.1 的 discoveryAddress，
+// 也不能写请求里的 To。MS-WSD 的 ProbeMatches 示例与 WS-Discovery §5.3 一致：
+// 当 reply endpoint 由传输层（UDP 源地址/端口）给定时，应答的 wsa:To 必须是
+// 这个匿名端点值。
+const anonymousAddress = nsAddr + "/role/anonymous"
 
 // envelope 是收到的 SOAP 信封。
 //
@@ -65,6 +75,7 @@ type soapHeader struct {
 	MessageID string       `xml:"MessageID"`
 	To        string       `xml:"To"`
 	ReplyTo   *endpointRef `xml:"ReplyTo"`
+	From      *endpointRef `xml:"From"`
 }
 
 type soapBody struct {
@@ -94,6 +105,10 @@ type request struct {
 	types []qname
 	// resolveAddress 是 Resolve 请求里的端点地址（urn:uuid:...）。
 	resolveAddress string
+	// replyTo 是请求者的 WS-Addressing 回送地址（ReplyTo 优先，From 兜底）。
+	// ProbeMatch/ResolveMatch 的 wsa:To 必须写它，写组播发现地址会被
+	// Windows 的 Function Discovery 直接丢弃，表现为「网络列表里看不到」。
+	replyTo string
 }
 
 // qname 是一个 XML 限定名。
@@ -118,6 +133,12 @@ func parseRequest(b []byte) (*request, error) {
 	req := &request{
 		action:    strings.TrimSpace(env.Header.Action),
 		messageID: strings.TrimSpace(env.Header.MessageID),
+	}
+	if env.Header.ReplyTo != nil {
+		req.replyTo = strings.TrimSpace(env.Header.ReplyTo.Address)
+	}
+	if req.replyTo == "" && env.Header.From != nil {
+		req.replyTo = strings.TrimSpace(env.Header.From.Address)
 	}
 	switch req.action {
 	case ActionProbe:
@@ -203,6 +224,12 @@ type deviceInfo struct {
 	MetadataVersion uint64
 	// FriendlyName 是元数据里的显示名（Windows 网络列表里看到的名字）。
 	FriendlyName string
+	// AppSequence 三元组（WS-Discovery §7 / MS-WSD AppSequence Validation Rules）。
+	// Windows 会校验它们；缺失或不递增会让 ProbeMatch 被直接丢弃。
+	InstanceID    uint64
+	SequenceID    string
+	MessageNumber uint64
+
 	// PresentationURL 是可选的「打开设备网页」链接。
 	//
 	// 本服务没有 Web 界面，留空即可；这里留出字段是因为 WS-Discovery 的
@@ -219,6 +246,15 @@ type deviceInfo struct {
 // 另行生成 —— 两者不能共用一个值：客户端按 MessageID 去重，若每条响应的
 // MessageID 都等于请求的那个，第二条之后会全被当成重复而丢弃。
 func buildMatch(action, relatesTo string, d deviceInfo) ([]byte, error) {
+	return buildMatchTo(action, relatesTo, anonymousAddress, d)
+}
+
+// buildMatchTo 与 buildMatch 相同，但显式指定 wsa:To。
+// to 为空时回落到匿名端点（§5.3 对 UDP 传输的规定）。
+func buildMatchTo(action, relatesTo, to string, d deviceInfo) ([]byte, error) {
+	if to == "" {
+		to = anonymousAddress
+	}
 	newID, err := newMessageID()
 	if err != nil {
 		return nil, err
@@ -231,7 +267,11 @@ func buildMatch(action, relatesTo string, d deviceInfo) ([]byte, error) {
 		` xmlns:wsdp="` + nsDevProf + `"` +
 		` xmlns:pub="` + nsPub + `">`)
 	buf.WriteString(`<soap:Header>`)
-	buf.WriteString(`<wsa:To>` + discoveryAddress + `</wsa:To>`)
+	buf.WriteString(`<wsa:To>`)
+	if err := escapeText(&buf, to); err != nil {
+		return nil, err
+	}
+	buf.WriteString(`</wsa:To>`)
 	buf.WriteString(`<wsa:Action>` + action + `</wsa:Action>`)
 	buf.WriteString(`<wsa:MessageID>urn:uuid:` + newID + `</wsa:MessageID>`)
 	// RelatesTo 把响应与请求对上号（WS-Addressing §6.2 的要求）。
@@ -240,8 +280,20 @@ func buildMatch(action, relatesTo string, d deviceInfo) ([]byte, error) {
 		return nil, err
 	}
 	buf.WriteString(`</wsa:RelatesTo>`)
+	// AppSequence 在 WS-Discovery §5.3 是 MUST；Windows WSDAPI 还会校验
+	// MessageNumber 单调递增（AppSequence Validation Rules）。
+	seqID := d.SequenceID
+	if seqID == "" {
+		seqID = "urn:uuid:" + d.UUID
+	}
+	buf.WriteString(fmt.Sprintf(`<wsd:AppSequence InstanceId="%d" SequenceId="`, d.InstanceID))
+	if err := escapeText(&buf, seqID); err != nil {
+		return nil, err
+	}
+	buf.WriteString(fmt.Sprintf(`" MessageNumber="%d"></wsd:AppSequence>`, d.MessageNumber))
 	buf.WriteString(`</soap:Header>`)
 	buf.WriteString(`<soap:Body>`)
+	buf.WriteString(`<wsd:` + outerMatchElement(action) + `>`)
 	buf.WriteString(`<wsd:` + matchElement(action) + `>`)
 	buf.WriteString(`<wsa:EndpointReference><wsa:Address>urn:uuid:`)
 	if err := escapeText(&buf, d.UUID); err != nil {
@@ -256,12 +308,21 @@ func buildMatch(action, relatesTo string, d deviceInfo) ([]byte, error) {
 	buf.WriteString(`</wsd:XAddrs>`)
 	buf.WriteString(fmt.Sprintf(`<wsd:MetadataVersion>%d</wsd:MetadataVersion>`, d.MetadataVersion))
 	buf.WriteString(`</wsd:` + matchElement(action) + `>`)
+	buf.WriteString(`</wsd:` + outerMatchElement(action) + `>`)
 	buf.WriteString(`</soap:Body>`)
 	buf.WriteString(`</soap:Envelope>`)
 	return buf.Bytes(), nil
 }
 
-// matchElement 由 Action 推出响应体的元素名。
+// outerMatchElement 是 Body 里的复数包装：ProbeMatches / ResolveMatches。
+func outerMatchElement(action string) string {
+	if action == ActionResolveMatch {
+		return "ResolveMatches"
+	}
+	return "ProbeMatches"
+}
+
+// matchElement 是包装内的单数元素：ProbeMatch / ResolveMatch。
 func matchElement(action string) string {
 	if action == ActionResolveMatch {
 		return "ResolveMatch"

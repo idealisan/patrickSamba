@@ -110,6 +110,10 @@ type Responder struct {
 	conn4 *ipv4.PacketConn
 	conn6 *ipv6.PacketConn
 
+	// AppSequence 计数器：WS-Discovery §7 要求 MessageNumber 单调递增。
+	seqMu  sync.Mutex
+	seqNum uint64
+
 	cancel    context.CancelFunc
 	wg        sync.WaitGroup
 	closeOnce sync.Once
@@ -375,7 +379,7 @@ func (r *Responder) handle(b []byte, src net.Addr, ifIndex int) {
 	//
 	// 每条请求起一个 goroutine 睡一觉再回，而不是在接收侧排队 ——
 	// 排队会让后到的请求等前面那个的延迟，等于把随机延迟变成了串行延迟。
-	go r.replyAfterDelay(action, req.messageID, src, ifIndex)
+	go r.replyAfterDelay(action, req.messageID, req.replyTo, src, ifIndex)
 }
 
 // replyAfterDelay 睡一个随机时长后发出应答。
@@ -383,11 +387,19 @@ func (r *Responder) handle(b []byte, src net.Addr, ifIndex int) {
 // 应答发往请求的源地址（单播）而不是组播组：WS-Discovery §5.2 规定
 // 对组播请求的应答应当单播回源地址，这样网络上就只有一条响应，
 // 不会给所有主机都刷一遍。
-func (r *Responder) replyAfterDelay(action, relatesTo string, src net.Addr, ifIndex int) {
+func (r *Responder) replyAfterDelay(action, relatesTo, to string, src net.Addr, ifIndex int) {
 	time.Sleep(time.Duration(rand.Int63n(int64(maxResponseDelay))))
 
-	r.dev.XAddrs = r.xaddrs(ifIndex)
-	body, err := buildMatch(action, relatesTo, r.dev)
+	r.seqMu.Lock()
+	r.seqNum++
+	dev := r.dev
+	dev.InstanceID = 1
+	dev.SequenceID = "urn:uuid:" + dev.UUID
+	dev.MessageNumber = r.seqNum
+	r.seqMu.Unlock()
+
+	dev.XAddrs = r.xaddrs(ifIndex)
+	body, err := buildMatchTo(action, relatesTo, to, dev)
 	if err != nil {
 		r.log.Warn("构造 WS-Discovery 应答失败", "err", err)
 		return
