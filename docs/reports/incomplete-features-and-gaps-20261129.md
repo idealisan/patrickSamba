@@ -84,7 +84,7 @@
 
 ### 2.4 Time Machine 相关
 
-- **端到端从未验证**：「截至 v0.7.2（含），本项目从未跑过一次真实的 Time Machine 备份，更没有做过恢复」；证据档 A（macOS 真机端到端）**一条都没有**：`README.md:564-566,579,605-623`；`docs/timemachine-status.md:50,321-330`。
+- **端到端验证状态（2026-11-29 更新）**：「截至 v0.7.2（含），本项目从未跑过一次真实的 Time Machine 备份，更没有做过恢复」——这句话在 v0.7.2 时点成立；**2026-11-29 用户已在真机跑过一次真实 Time Machine 备份，文件确实上传到共享目录**（受宿主剩余空间限制，只做了部分备份）。恢复尚未验证，但用户判断风险不大。原证据档 A（macOS 真机端到端）为 0 的记录已部分闭合，见 §12.5。：`README.md:564-566,579,605-623`；`docs/timemachine-status.md:50,321-330`。
 - **魔数待抓包验证**：`adVF=0x82`、`waMa=0,adVF=0x100` 尚未从 Apple 官方文档或真机抓包确认，代码标 `TODO: 待真实抓包验证`；被称为「首次备份发现不了磁盘的头号嫌疑」：`docs/timemachine-status.md:283-286`；`docs/tm-prereview-20260907.md:102-106`。
 - 6 条「待核对规范（不要当成已定论）」：`docs/tm-prereview-20260907.md:163-171`。
 - 5 条「待验证清单」，最高优先级是「macOS TM 收到 `FSCTL_SET_ZERO_DATA` = `STATUS_NOT_SUPPORTED` 会怎样」——未查证：`docs/sparse-emulation-survey-20260908.md:248-257`。
@@ -371,4 +371,15 @@
   - bind 认证阶段 B（CHALLENGE / AUTH3 / sec_trailer），需真机 NTLM bind 验证，独立工程；
   - `query_info_fs_capture_test.go` 的 fixture 补齐 + `t.Skip` 改 `t.Fatal`（缺真实抓包数据）；
   - `TestSyncPersistsData` 假阳性判据（需 mock fsync 判据，收益低）；
-  - Time Machine 端到端真机证据（A 档仍为 0）、macOS native 打洞 / 创建时间真机验证。
+  - Time Machine **恢复**真机验证（备份上传已于 2026-11-29 真机确认，见 §12.5）、macOS native 打洞 / 创建时间真机验证。
+
+### 12.5 Time Machine 真机证据（2026-11-29）
+
+- **备份已真机验证**：用户报告 Time Machine 能跑，文件确实上传到共享目录；
+  受宿主剩余空间限制只做了部分备份，但数据通路（mDNS `_adisk._tcp` 发现 →
+  SMB 连接 → sparsebundle 写入）已被真实客户端打通。这补上了此前 §2.4 / §4 里
+  「端到端从未验证」的一部分。
+- **恢复未验证**：用户判断"估计问题也不大"，暂不排期；如以后要做，重点是
+  `docs/tm-prereview-20260907.md` 里的静态风险链（durable 句柄重连、lease 确认后
+  H 位丢失等），以及 `TestSyncPersistsData` 的假阳性判据。
+- **仍未做的 A 档**：macOS native 打洞 / 创建时间从未真机验证（只做了交叉编译）。

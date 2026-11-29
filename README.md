@@ -156,8 +156,8 @@ tag（`v0.2.0-rc1`）才走预发布；**「正式版通道」说的是发布渠
   `https://github.com/idealisan/patrickSamba/releases/download/<tag>/stupidsamba_<tag>_<os>_<arch>.tar.gz`
   （Windows 用 `.zip`；`SHA256SUMS` 在同一附件目录。）
 
-> ⚠️ **2026-09-20 起发布渠道从 CNB 迁到 GitHub Releases，历史资产尚未重新上传**
-> —— 下载页暂时为空属预期。资产补传之前请用「方式二：从源码构建」。
+> **发布渠道为 GitHub Releases**（2026-09-20 从 CNB 迁入），六个平台的二进制包与
+> `SHA256SUMS` 均已上传，直接取上表直链即可；不需要从源码构建。
 
 每个压缩包内含二进制、本 `README.md`、`CHANGELOG.md` 与 `configs/example.yaml`：
 
@@ -441,7 +441,7 @@ done
 - **`OPLOCK_BREAK`（v0.6.0 起真正实现）**：`server.oplocks: true` 时 `CREATE` 会按
   请求授予 oplock / lease，`NEGOTIATE` 宣告 `SMB2_GLOBAL_CAP_LEASING`；别的客户端要
   动这个文件时先发 break 通知**并等确认**，确认到达后才放行被推迟的打开。
-  默认关闭，理由与已知边界见「[已知限制与说明](#notes)」。
+  v0.6.0 起**默认开启**，理由与已知边界见「[已知限制与说明](#notes)」。
 
 ### 文件行为语义（v0.4.x 对照 Samba 的修正）
 
