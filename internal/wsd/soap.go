@@ -23,8 +23,12 @@ import (
 // 命名空间。WS-Discovery 规定 SOAP-over-UDP 用 SOAP 1.2，但现实里
 // 也见过 SOAP 1.1 的信封，所以两种都收（见 envelope 的注释）。
 const (
-	nsSOAP12  = "http://www.w3.org/2003/05/soap-envelope"
-	nsSOAP11  = "http://schemas.xmlsoap.org/soap/envelope/"
+	nsSOAP12 = "http://www.w3.org/2003/05/soap-envelope"
+	nsSOAP11 = "http://schemas.xmlsoap.org/soap/envelope/"
+	// nsWSX 是 WS-MetadataExchange 命名空间。元数据的根元素必须是
+	// <wsx:Metadata>/<wsx:MetadataSection>（wsdd 与 MS-PBSD 都是这样），
+	// 写成 discovery 命名空间的 <wsd:Metadata> Windows 解析不出来。
+	nsWSX     = "http://schemas.xmlsoap.org/ws/2004/09/mex"
 	nsAddr    = "http://schemas.xmlsoap.org/ws/2004/08/addressing"
 	nsDisc    = "http://schemas.xmlsoap.org/ws/2005/04/discovery"
 	nsDevProf = "http://schemas.xmlsoap.org/ws/2006/02/devprof"

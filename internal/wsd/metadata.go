@@ -156,6 +156,7 @@ func (m *metadataServer) buildGetResponse(relatesTo string) ([]byte, error) {
 	buf.WriteString(`<soap:Envelope xmlns:soap="` + nsSOAP12 + `"` +
 		` xmlns:wsa="` + nsAddr + `"` +
 		` xmlns:wsd="` + nsDisc + `"` +
+		` xmlns:wsx="` + nsWSX + `"` +
 		` xmlns:wsdp="` + nsDevProf + `"` +
 		` xmlns:pub="` + nsPub + `"` +
 		` xmlns:pnpx="` + nsPnpx + `">`)
@@ -169,10 +170,10 @@ func (m *metadataServer) buildGetResponse(relatesTo string) ([]byte, error) {
 	buf.WriteString(`<wsa:Action>` + ActionGetResponse + `</wsa:Action>`)
 	buf.WriteString(`<wsa:MessageID>urn:uuid:` + newID + `</wsa:MessageID>`)
 	buf.WriteString(`</soap:Header>`)
-	buf.WriteString(`<soap:Body><wsd:Metadata>`)
+	buf.WriteString(`<soap:Body><wsx:Metadata>`)
 
 	// ThisDevice：设备本身的描述。
-	buf.WriteString(`<wsd:MetadataSection Dialect="` + nsDevProf + `/ThisDevice">`)
+	buf.WriteString(`<wsx:MetadataSection Dialect="` + nsDevProf + `/ThisDevice">`)
 	buf.WriteString(`<wsdp:ThisDevice><wsdp:FriendlyName>`)
 	if err := escapeText(&buf, m.dev.FriendlyName); err != nil {
 		return nil, err
@@ -180,10 +181,10 @@ func (m *metadataServer) buildGetResponse(relatesTo string) ([]byte, error) {
 	buf.WriteString(`</wsdp:FriendlyName>`)
 	buf.WriteString(`<wsdp:FirmwareVersion></wsdp:FirmwareVersion>`)
 	buf.WriteString(`<wsdp:SerialNumber></wsdp:SerialNumber>`)
-	buf.WriteString(`</wsdp:ThisDevice></wsd:MetadataSection>`)
+	buf.WriteString(`</wsdp:ThisDevice></wsx:MetadataSection>`)
 
 	// ThisModel：型号与厂商。
-	buf.WriteString(`<wsd:MetadataSection Dialect="` + nsDevProf + `/ThisModel">`)
+	buf.WriteString(`<wsx:MetadataSection Dialect="` + nsDevProf + `/ThisModel">`)
 	buf.WriteString(`<wsdp:ThisModel>`)
 	buf.WriteString(`<wsdp:Manufacturer>stupidSamba</wsdp:Manufacturer>`)
 	buf.WriteString(`<wsdp:ManufacturerUrl>https://github.com/idealisan/patrickSamba</wsdp:ManufacturerUrl>`)
@@ -196,11 +197,11 @@ func (m *metadataServer) buildGetResponse(relatesTo string) ([]byte, error) {
 		}
 		buf.WriteString(`</wsdp:PresentationUrl>`)
 	}
-	buf.WriteString(`</wsdp:ThisModel></wsd:MetadataSection>`)
+	buf.WriteString(`</wsdp:ThisModel></wsx:MetadataSection>`)
 
 	// Relationship：把它声明成一台**主机**（pub:Computer）。
 	// 这一段才是 Windows 决定"显示成电脑图标"的依据。
-	buf.WriteString(`<wsd:MetadataSection Dialect="` + nsDevProf + `/Relationship">`)
+	buf.WriteString(`<wsx:MetadataSection Dialect="` + nsDevProf + `/Relationship">`)
 	buf.WriteString(`<wsd:Relationship Type="` + nsDevProf + `/host">`)
 	buf.WriteString(`<wsd:Host>`)
 	buf.WriteString(`<wsa:EndpointReference><wsa:Address>urn:uuid:`)
@@ -230,9 +231,9 @@ func (m *metadataServer) buildGetResponse(relatesTo string) ([]byte, error) {
 		return nil, err
 	}
 	buf.WriteString(`</pub:Computer>`)
-	buf.WriteString(`</wsd:Host></wsd:Relationship></wsd:MetadataSection>`)
+	buf.WriteString(`</wsd:Host></wsd:Relationship></wsx:MetadataSection>`)
 
-	buf.WriteString(`</wsd:Metadata></soap:Body></soap:Envelope>`)
+	buf.WriteString(`</wsx:Metadata></soap:Body></soap:Envelope>`)
 	return buf.Bytes(), nil
 }
 

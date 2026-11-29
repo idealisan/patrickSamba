@@ -18,6 +18,7 @@ func TestGetResponseDeclaresWorkgroupComputer(t *testing.T) {
 	}
 	s := string(got)
 	for _, want := range []string{
+		`<wsx:Metadata>`, `xmlns:wsx="` + nsWSX + `"`,
 		`xmlns:pub="` + nsPub + `"`,
 		`<pub:Computer>PATRICK-SAMBA/Workgroup:WORKGROUP</pub:Computer>`,
 		`<pnpx:DeviceCategory>Computers</pnpx:DeviceCategory>`,
