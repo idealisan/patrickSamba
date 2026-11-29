@@ -264,12 +264,15 @@ func (t *oplockTable) removeEntry(k oplockKey, e *oplockEntry) {
 }
 
 // ackLease 处理客户端回的 lease break 确认（MS-SMB2 §2.2.25.2）。
-func (t *oplockTable) ackLease(key [16]byte, state wire.LeaseState) bool {
+//
+// 返回 (最终生效状态, 是否匹配到等待中的 break)。回包必须用第一个返回值，
+// 不能直接回显客户端报来的值 —— 那等于同意它继续持有被要求放弃的缓存。
+func (t *oplockTable) ackLease(key [16]byte, state wire.LeaseState) (wire.LeaseState, bool) {
 	t.mu.Lock()
 	e := t.leases[key]
 	if e == nil || e.breaking == nil {
 		t.mu.Unlock()
-		return false
+		return 0, false
 	}
 	w := e.breaking
 	// 收敛：客户端回报的状态**不得高于**服务端要求的降级目标（wantState）。
@@ -292,14 +295,15 @@ func (t *oplockTable) ackLease(key [16]byte, state wire.LeaseState) bool {
 	t.mu.Unlock()
 
 	w.ack(0, state)
-	return true
+	return state, true
 }
 
 // ackOplock 处理客户端回的 oplock break 确认（MS-SMB2 §2.2.24.1）。
 //
 // oplock 族没有 LeaseKey 可用，只能按句柄定位（确认报文里的 FileId 就是
-// 被打破的那个句柄）。
-func (t *oplockTable) ackOplock(o *Open, level wire.OplockLevel) bool {
+// 被打破的那个句柄）。返回 (最终生效级别, 是否匹配到等待中的 break)，
+// 回包必须用第一个返回值（§2.2.25.1：响应=最终生效级别）。
+func (t *oplockTable) ackOplock(o *Open, level wire.OplockLevel) (wire.OplockLevel, bool) {
 	t.mu.Lock()
 	var (
 		hit *oplockEntry
@@ -318,7 +322,7 @@ func (t *oplockTable) ackOplock(o *Open, level wire.OplockLevel) bool {
 	}
 	if hit == nil || hit.breaking == nil {
 		t.mu.Unlock()
-		return false
+		return 0, false
 	}
 	w := hit.breaking
 	// 收敛：回报的级别**不得高于**要求的降级目标（wantLevel）。
@@ -335,7 +339,7 @@ func (t *oplockTable) ackOplock(o *Open, level wire.OplockLevel) bool {
 	t.mu.Unlock()
 
 	w.ack(level, 0)
-	return true
+	return level, true
 }
 
 // convergeOplockLevel 把客户端回报的 break 确认级别收敛到服务端要求的范围内。

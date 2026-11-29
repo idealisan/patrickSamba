@@ -253,3 +253,58 @@
 - 代码：`internal/oscap/{builtin,native}`、`internal/vfs/{sys_darwin.go,local.go,local_handle.go,path.go,winopen.go}`、`internal/server/connection.go`、`internal/smb/{command/aapl.go,command/read_write.go,command/oplock_grant.go,wire/query_info_fs_capture_test.go}`
 - CI/测试：`.github/workflows/{ci.yml,gates.yml,docker.yml,release.yml}`、`test/ci/{check-test-compile.sh,portable-mode.sh,negative-verify.sh}`、`scripts/acceptance.sh`
 - 验证环境：GitHub 无开放 issue；最近 Gates / Extended Tests / Release run 全绿；本地 `gofmt`/`build`/`vet`/`test` 全绿。
+
+---
+
+## 11. 勘误（2026-11-29 实施前复核）
+
+> 按 AGENTS.md §7.5 不删原文，这里以追加方式订正。本节结论来自对当前 HEAD 的逐项代码核对，优先于本文前文及更早的静态评审文档。
+
+### 11.1 已修复但本文写成了「未完成」的条目
+
+| 前文条目 | 实际状态 | 修复提交 / 代码位置 |
+|---|---|---|
+| §2.1 A1 `ackLease`/`ackOplock` 不收敛 | **内部收敛已于 `d2ee29b`（2026-09-20）落地**：`oplock_state.go:282` 的 `state &= w.wantState`、`:328` 的 `convergeOplockLevel`，并有 `oplock_grant_test.go:737` `TestAckClampsClientReportedState`。 | `internal/smb/command/oplock_state.go:266-364` |
+| §4.2 第 2 条 TM 风险链（`InvalidateDurable` 只有测试调过 / durable 恒带 batch oplock） | **已修复**：`InvalidateDurable()` 已有生产调用点 `oplock_grant.go:195-199`（断线持有者当场作废 + `breakNow`）；`leaseDurableEligible` 虽默认 false，但已在 `create_context_lease.go:8-25` 的 `init()` 里通过 `SetLeaseDurableEligible` 接线。 | `5b74758`（2026-09-07）、`af008c9`（2026-09-10） |
+| §4.2 第 3 条 AAPL ReplyBitmap 原样回显未知位 | **已修复**：`aapl.go:261` 已加掩码，测试 `aapl_test.go:469-487`。 | `7ede016`（2026-09-07） |
+| §4.2 第 4 条目录 FLUSH 不 fsync | **已修复**：`read_write.go:376-399`，测试 `flush_access_test.go:177-204`。 | `1738139`（2026-09-07） |
+| §2.4 / §4 的 `adVF=0x82` 等魔数「代码标 TODO 待抓包验证」 | **代码里的 TODO 已移除**（`bbf61eb`，2026-09-10）；`apple.go:61-63` 明确说明抓包只能证明「macOS 接受了」，无法反推比特语义。真实缺口是**没有任何 macOS 真机证据**，不是代码里的 TODO。 | `internal/mdns/apple.go:49-80,135-147` |
+| §9 第 6 条「ackLease/ackOplock 收敛」 | 前半已做；**残留的是 Response 回显未收敛值**（`oplock.go:132/154` 原样回 `req.*`，与 §2.2.25.1「响应=最终生效级别」矛盾）。本次已修：`ackLease`/`ackOplock` 返回生效值，handler 用生效值填回包，新增 `TestAckReturnsConvergedValues` 与 `TestOplockBreakResponseUsesConvergedLevel`。 | 本次改动 |
+
+### 11.2 仍然成立的残余风险（真机前值得关注）
+
+1. **已连接的 lease 持有者丢 H 位 → durable 作废**：生产代码尚无该契约；`ackLease` 只收敛状态不碰 durable。目前 `breakTarget`（`oplock_state.go:411-434`）永不丢 H，所以走不到；但这是策略保证而非机制保证。若 macOS 真机回一个不含 H 的确认，durable 登记仍在，断线重连仍可认领。
+2. **`durableGrantAllowed` 判的是「请求的」oplock 而非「实际授予的」**：`create_context_durable.go:86` 读 `h.req`，实际级别由 `planOplock` 决定且可能降级为 II/None（`memory/project_durable_handle_design.md:67-91` 记录的欠账）。v0.6.0 起 oplock 默认开启，值得重新评估。
+3. **端口 1445 对 Time Machine 发现的影响未知**：仓库里没有任何「1445」字样；`mdns.New(cfg, port, ...)` 会把实际监听端口写进 `_smb._tcp` SRV，Finder 用 `smb://box:1445` 没问题，但 **TM 偏好设置是否按非 445 的 SRV 端口连接，仓库零证据**。真机首轮若目标是验证 TM 本身，优先用 445（root/setcap）去掉这个变量。
+
+### 11.3 真机抓包方案（已确认可行）
+
+- `test/capture/proxy.go` 是透明 TCP 中继，按 Direct TCP 4 字节前缀切帧并落 `testdata/capture/<scenario>/`，无需 root；`loadCapture()` 会遍历所有子目录，新场景自动纳入检查。
+- 推荐做法：服务端仍监听 1445，代理监听 1447，用 `iptables -t nat -A PREROUTING -i eth0 -p tcp --dport 1445 -j REDIRECT --to-ports 1447`（`-i` 限定必须保留，否则代理回环自连）；场景名用新的 `timemachine-mac`（`proxy.go` 启动时会清空同名目录）。
+- mDNS 的 UDP 5353 不在该代理能力内，需在 Mac 侧用 `dns-sd -B _adisk._tcp` / `dns-sd -L` / `tcpdump` 另抓。
+- 若协商出 SMB3 加密，代理只会记 `TRANSFORM`，拿不到可 golden 的明文帧；可并行用 `scripts/clients/smbtap` 统计明文/加密比例。
+- 结案标准应写成「Mac 是否接受该 TXT、TM 是否列出并连接该卷」，而不是「从抓包反推 0x82 的位语义」。
+
+### 11.4 本次实施后的待办调整
+
+- §9 第 6 条改为「已完成（内部收敛 + Response 生效值）」；第 3 条改为「代码侧已修，仅缺真机 A 档证据」；第 1、2 条仍有真机验证需求，但静态风险已消除。
+- §9 第 5 条（Windows 重解析点第二层）状态以 §11.6 为准。
+- §9 第 8 条（README oplock 默认值矛盾、下载页声明）仍需处理。
+
+### 11.5 macOS 部署侧配置建议（供真机测试）
+
+- 共享需 `time_machine: true`、`read_only: false`、显式 `quota_bytes` 且 **大于宿主卷已用空间 + 期望备份体积**，否则 TM 直接拒绝。
+- `mdns.enabled: true`、`mdns.apple.enabled: true`、`advertise_time_machine: true`，`interfaces` 指向面向 Mac 的网卡。
+- `server.oplocks: true`（默认）、`encryption_required: false`（便于抓明文帧）、`log.level: debug`。
+- 配置先跑 `stupidsamba -config <cfg> -check` 再启动。
+
+### 11.6 Windows 重解析点第二层（已接线，待 Windows CI 真跑）
+
+- 原语 `finalPathOf` / `finalPathOfFile` 早已存在（`winreparse_windows.go:124-156`），缺的是调用点。本次新增：
+  - `internal/vfs/finalpathcheck.go`（无 build tag）：可注入钩子 `openedPathCheck` / `openOpHandle` / `openOpDirHandle` / `renameByHandleFn` / `removeByHandleFn`，以及 `winCheckFinalPath`；
+  - `finalpathcheck_windows.go`：用 x/sys 已有的 `windows.GetFinalPathNameByHandle` 做句柄反查，失败 fail-closed（关句柄 + `ErrPermission`）；Rename/Remove 改为在已校验句柄上用 `SetFileInformationByHandle` 原子执行；目标父目录也取已校验句柄作为 `RootDirectory`；
+  - `finalpathcheck_other.go`：非 Windows 返回 `ErrNotSupported`，POSIX 行为零变化。
+- `local.go` 的 `openChecked` 已接管 CREATE 的两处 `openHostFile`；`Remove`/`Rename` 优先走句柄式操作，`ErrNotSupported` 时回落原路径式实现。
+- 本机验证：`gofmt` 空、`go build ./...`、`go test ./...`、`GOOS=windows go build/vet`、Windows 测试二进制编译全部通过。
+- Windows CI 真跑：`finalpathcheck_windows_test.go` 的 `TestCheckOpenedHostPathInsideOutside`、`TestRenameByHandleIgnoresPathSwap`、`TestRemoveByHandleIgnoresPathSwap` 等会通过 `windows-latest` 的 `go test ./...` 执行；`mklink /J` 失败用 `t.Fatal` 而不是 `t.Skip`，避免空转通过。
+- 残留（未解决，文档化）：带 `O_CREATE`/`O_TRUNC` 的打开破坏发生在反查之前；`Mkdir`/`Link` 的父目录换链；路径式 `Stat` 的元数据读取窗口。彻底解决需要 fd-relative 的 `NtCreateFile(RootDirectory)` 一类操作。

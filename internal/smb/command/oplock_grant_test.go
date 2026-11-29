@@ -751,8 +751,8 @@ func TestAckClampsClientReportedState(t *testing.T) {
 			t.Fatal("beginBreak 失败")
 		}
 		// 谎报：确认报文里仍带着 R|H|W（没放弃写缓存）。
-		if !tbl.ackLease([16]byte{1},
-			wire.LeaseReadCaching|wire.LeaseHandleCaching|wire.LeaseWriteCaching) {
+		if _, ok := tbl.ackLease([16]byte{1},
+			wire.LeaseReadCaching|wire.LeaseHandleCaching|wire.LeaseWriteCaching); !ok {
 			t.Fatal("ackLease 应成功")
 		}
 
@@ -779,8 +779,8 @@ func TestAckClampsClientReportedState(t *testing.T) {
 		if _, ok := tbl.beginBreak(e, wire.OplockLevelNone, wire.LeaseNone); !ok {
 			t.Fatal("beginBreak 失败")
 		}
-		if !tbl.ackLease([16]byte{2},
-			wire.LeaseReadCaching|wire.LeaseHandleCaching|wire.LeaseWriteCaching) {
+		if _, ok := tbl.ackLease([16]byte{2},
+			wire.LeaseReadCaching|wire.LeaseHandleCaching|wire.LeaseWriteCaching); !ok {
 			t.Fatal("ackLease 应成功")
 		}
 
@@ -802,7 +802,7 @@ func TestAckClampsClientReportedState(t *testing.T) {
 		if _, ok := tbl.beginBreak(e, wire.OplockLevelNone, wire.LeaseState(0)); !ok {
 			t.Fatal("beginBreak 失败")
 		}
-		if !tbl.ackOplock(owner, wire.OplockLevelBatch) {
+		if _, ok := tbl.ackOplock(owner, wire.OplockLevelBatch); !ok {
 			t.Fatal("ackOplock 应成功")
 		}
 
@@ -828,7 +828,7 @@ func TestAckClampsClientReportedState(t *testing.T) {
 			wire.LeaseReadCaching|wire.LeaseHandleCaching); !ok {
 			t.Fatal("beginBreak 失败")
 		}
-		if !tbl.ackLease([16]byte{4}, wire.LeaseReadCaching|wire.LeaseHandleCaching) {
+		if _, ok := tbl.ackLease([16]byte{4}, wire.LeaseReadCaching|wire.LeaseHandleCaching); !ok {
 			t.Fatal("ackLease 应成功")
 		}
 
@@ -840,4 +840,108 @@ func TestAckClampsClientReportedState(t *testing.T) {
 			t.Errorf("R|H 仍是有效授予，条目应保留，实际剩 %d", got)
 		}
 	})
+}
+
+// TestAckReturnsConvergedValues 钉住 ack 的第二个契约：返回给 handler 的
+// 生效值必须是钳过的。handler 要把它填进 Response（§2.2.25.1/§2.2.25.2），
+// 直接回显客户端谎报值等于同意它继续持有高档缓存。
+func TestAckReturnsConvergedValues(t *testing.T) {
+	t.Run("lease 谎报 W 时返回钳后的 R|H", func(t *testing.T) {
+		var tbl oplockTable
+		owner := &Open{oplockFileID: 11}
+		key := oplockKey{fileID: 11}
+		e := &oplockEntry{
+			owner: owner, lease: true, leaseKey: [16]byte{11},
+			leaseState: wire.LeaseReadCaching | wire.LeaseHandleCaching | wire.LeaseWriteCaching,
+		}
+		tbl.grant(key, e)
+		if _, ok := tbl.beginBreak(e, wire.OplockLevelNone,
+			wire.LeaseReadCaching|wire.LeaseHandleCaching); !ok {
+			t.Fatal("beginBreak 失败")
+		}
+		got, ok := tbl.ackLease([16]byte{11},
+			wire.LeaseReadCaching|wire.LeaseHandleCaching|wire.LeaseWriteCaching)
+		if !ok {
+			t.Fatal("ackLease 应成功")
+		}
+		if want := wire.LeaseReadCaching | wire.LeaseHandleCaching; got != want {
+			t.Errorf("返回状态 = %#x，期望钳后的 %#x（回包不能回显谎报值）", got, want)
+		}
+	})
+
+	t.Run("oplock 谎报 Batch 时返回 None", func(t *testing.T) {
+		var tbl oplockTable
+		owner := &Open{oplockFileID: 12}
+		key := oplockKey{fileID: 12}
+		e := &oplockEntry{owner: owner, level: wire.OplockLevelBatch}
+		tbl.grant(key, e)
+		if _, ok := tbl.beginBreak(e, wire.OplockLevelNone, wire.LeaseState(0)); !ok {
+			t.Fatal("beginBreak 失败")
+		}
+		got, ok := tbl.ackOplock(owner, wire.OplockLevelBatch)
+		if !ok {
+			t.Fatal("ackOplock 应成功")
+		}
+		if got != wire.OplockLevelNone {
+			t.Errorf("返回级别 = %v，期望 None（回包不能回显谎报值）", got)
+		}
+	})
+}
+
+// TestOplockBreakResponseUsesConvergedLevel 端到端钉住回包：
+// A 持 Batch，B 要写触发 break（要求降到 None）；A 谎报 Batch 确认时，
+// Response 必须是生效值 None，否则客户端会以为自己仍持高档缓存。
+func TestOplockBreakResponseUsesConvergedLevel(t *testing.T) {
+	e := newOplockEnv(t, true)
+	a, _ := openWith(t, e.a, "f.txt", accessRW, shareAll,
+		&wire.CreateRequest{RequestedOplockLevel: wire.OplockLevelBatch})
+	if a == nil {
+		t.Fatal("A 打开失败")
+	}
+
+	e.b.Out = make([]byte, wire.HeaderSize)
+	e.b.Chain = &Chain{}
+	if err := createFile(e.b, &wire.CreateRequest{
+		Name: "f.txt", DesiredAccess: accessRW, ShareAccess: shareAll,
+		CreateDisposition: wire.FileOpenIf, RequestedOplockLevel: wire.OplockLevelBatch,
+	}); err != nil {
+		t.Fatalf("B 的 CREATE 不应当场失败，实际 %v", err)
+	}
+	if e.b.Async() == nil {
+		t.Fatal("需要打破缓存许可时 B 的 CREATE 必须挂起")
+	}
+
+	ackCtx := &Context{
+		Conn: e.connA, Chain: &Chain{}, Session: e.a.Session, Tree: e.a.Tree, Log: e.a.Log,
+	}
+	ackHdr := wire.Header{
+		Command: wire.CommandOplockBreak, SessionID: e.a.Session.ID, TreeID: e.a.Tree.ID,
+	}
+	// 谎报：服务端要求 None，A 却回报 Batch。
+	ackMsg := append(ackHdr.Append(nil), (&wire.OplockBreak{
+		OplockLevel: wire.OplockLevelBatch,
+		FileID:      wire.FileID{Persistent: a.Persistent, Volatile: a.Volatile},
+	}).Append(nil)...)
+	h, _ := wire.ParseHeader(ackMsg)
+	ackCtx.Header, ackCtx.Msg = h, ackMsg
+	ackCtx.Out = make([]byte, wire.HeaderSize)
+	Dispatch(ackCtx)
+	if ackCtx.Status != status.Success {
+		t.Fatalf("A 的 break 确认应被接受，实际 %v", ackCtx.Status)
+	}
+	resp, err := wire.ParseOplockBreak(ackCtx.Out)
+	if err != nil {
+		t.Fatalf("解析 break Response: %v", err)
+	}
+	if resp.OplockLevel != wire.OplockLevelNone {
+		t.Errorf("回包级别 = %v，期望 None —— 不能回显客户端谎报的 Batch", resp.OplockLevel)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && e.sink.count() == 0 {
+		time.Sleep(2 * time.Millisecond)
+	}
+	if e.sink.count() != 1 {
+		t.Fatalf("确认后 B 的 CREATE 应补发 1 条响应，实际 %d", e.sink.count())
+	}
 }

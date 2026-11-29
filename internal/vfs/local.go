@@ -326,6 +326,21 @@ func dispositionWrites(d Disposition, f OpenFlags) bool {
 }
 
 // openDir 处理目录的打开与创建。
+// openChecked 是 openHostFile 的第二层包装：拿到句柄后立刻在**该句柄**上
+// 校验最终落点，不合规就关句柄并返回 ErrPermission（Windows 上会真查；
+// POSIX 平台钩子是 no-op，行为与原来一致）。
+func (l *LocalFS) openChecked(host string, flag int, perm os.FileMode) (*os.File, error) {
+	f, err := openHostFile(host, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyOpenedPath(l.res.Root(), f); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 func (l *LocalFS) openDir(req *OpenRequest, host, name string, exists bool) (Handle, Action, error) {
 	action := ActionOpened
 
@@ -360,7 +375,7 @@ func (l *LocalFS) openDir(req *OpenRequest, host, name string, exists bool) (Han
 	}
 	// 目录只需读句柄：SMB 对目录的「写」是 SET_INFO（改属性/改名），
 	// 那些操作走路径而不是 fd。
-	f, err := openHostFile(host, os.O_RDONLY|openNoFollow, 0)
+	f, err := l.openChecked(host, os.O_RDONLY|openNoFollow, 0)
 	if err != nil {
 		return nil, 0, mapError(err)
 	}
@@ -429,7 +444,7 @@ func (l *LocalFS) openFile(req *OpenRequest, host, name string, exists bool) (Ha
 		return h, action, nil
 	}
 
-	f, err := openHostFile(host, flag|accessFlags(req.Flags, flag)|openNoFollow, l.cfg.FileMode)
+	f, err := l.openChecked(host, flag|accessFlags(req.Flags, flag)|openNoFollow, l.cfg.FileMode)
 	if err != nil {
 		return nil, 0, mapError(err)
 	}
@@ -728,6 +743,22 @@ func (l *LocalFS) Remove(p string) error {
 		return err
 	}
 	host := filepath.Join(dir, name)
+
+	// Windows：在已校验句柄上删除，消除「ResolveParent 之后路径被换成
+	// junction」的窗口。非 Windows 平台钩子报 ErrNotSupported，回落原逻辑。
+	if f, err := openOpHandle(l.res.Root(), host); err == nil {
+		if err := removeByHandleFn(f); err != nil {
+			_ = f.Close()
+			return mapError(err)
+		}
+		_ = f.Close() // 关闭即提交删除
+		l.forgetMetadata(host)
+		l.forgetPathMetadata(host)
+		return nil
+	} else if !errors.Is(err, ErrNotSupported) {
+		return err
+	}
+
 	if err := os.Remove(host); err != nil {
 		return mapError(err)
 	}
@@ -797,6 +828,7 @@ func (l *LocalFS) Rename(oldPath, newPath string, replace bool) error {
 		return nil
 	}
 
+	replaceExisting := false
 	if dstFI, err := os.Lstat(dst); err == nil {
 		if !sameObject && sameDirEntry(oldDir, newDir, src, dstFI) {
 			sameObject = true
@@ -805,16 +837,40 @@ func (l *LocalFS) Rename(oldPath, newPath string, replace bool) error {
 			if !replace {
 				return ErrExist
 			}
-			// os.Rename 在 Windows 上不会覆盖已存在的目标，在 Unix 上会。
-			// 统一先删再改名，保证行为一致。
-			if err := os.Remove(dst); err != nil {
-				return mapError(err)
-			}
+			replaceExisting = true
 		}
 	} else if !os.IsNotExist(err) {
 		return mapError(err)
 	}
 
+	// Windows：源与目标父目录都取已校验句柄，在句柄上原子改名。
+	// 这同时消掉了原来「os.Remove(dst) 之后到 os.Rename 之前」那道缝。
+	// 非 Windows 平台钩子报 ErrNotSupported，回落下面的路径式实现。
+	if f, err := openOpHandle(l.res.Root(), src); err == nil {
+		dirf, derr := openOpDirHandle(l.res.Root(), newDir)
+		if derr != nil {
+			_ = f.Close()
+			return derr
+		}
+		err = renameByHandleFn(f, dirf, filepath.Base(dst), replaceExisting || sameObject)
+		_ = dirf.Close()
+		_ = f.Close()
+		if err != nil {
+			return mapError(err)
+		}
+		l.renameMetadata(src, dst)
+		l.migratePathMetadata(src, dst)
+		return nil
+	} else if !errors.Is(err, ErrNotSupported) {
+		return err
+	}
+
+	// POSIX 回落：保持原有行为不变。
+	if replaceExisting {
+		if err := os.Remove(dst); err != nil {
+			return mapError(err)
+		}
+	}
 	if err := os.Rename(src, dst); err != nil {
 		return mapError(err)
 	}

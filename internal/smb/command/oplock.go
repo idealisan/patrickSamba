@@ -119,20 +119,22 @@ func handleOplockBreak(ctx *Context) error {
 		if err != nil {
 			return status.InvalidOplockProtocol
 		}
-		if !ctx.Tree.Share.oplocks.ackOplock(open, req.OplockLevel) {
+		level, ok := ctx.Tree.Share.oplocks.ackOplock(open, req.OplockLevel)
+		if !ok {
 			ctx.Log.Warn("收到 oplock break 确认，但该句柄上没有正在等待的 break",
 				"level", req.OplockLevel, "fid", open.Volatile,
 				"session", ctx.Header.SessionID)
 			return status.InvalidOplockProtocol
 		}
 		// §2.2.25.1 Oplock Break Response：回**最终生效**的级别。
-		// 客户端说它降到什么就是什么 —— 它可能比我们要求的更低
-		// （例如直接放弃全部缓存），那是它的自由。
+		// 客户端报来的级别若高于服务端要求，已在 ackOplock 里钳到要求值；
+		// 回包必须用钳后的值，不能回显谎报值 —— 否则客户端以为自己仍持有
+		// 高档缓存，第二个客户端就会读到旧数据（静默脏读）。
 		ctx.Out = (&wire.OplockBreak{
-			OplockLevel: req.OplockLevel,
+			OplockLevel: level,
 			FileID:      req.FileID,
 		}).Append(ctx.Out)
-		ctx.Log.Debug("oplock break 已确认", "level", req.OplockLevel, "fid", open.Volatile)
+		ctx.Log.Debug("oplock break 已确认", "level", level, "fid", open.Volatile)
 		return nil
 
 	case wire.OplockBreakKindLease:
@@ -143,17 +145,19 @@ func handleOplockBreak(ctx *Context) error {
 		if ctx.Tree == nil || ctx.Tree.Share == nil {
 			return status.InvalidOplockProtocol
 		}
-		if !ctx.Tree.Share.oplocks.ackLease(req.LeaseKey, req.LeaseState) {
+		state, ok := ctx.Tree.Share.oplocks.ackLease(req.LeaseKey, req.LeaseState)
+		if !ok {
 			ctx.Log.Warn("收到 lease break 确认，但没有匹配的等待中租约",
 				"lease_key", req.LeaseKey, "session", ctx.Header.SessionID)
 			return status.InvalidOplockProtocol
 		}
-		// §2.2.25.2 Lease Break Response：回客户端确认的那个状态。
+		// §2.2.25.2 Lease Break Response：回**最终生效**的状态。
+		// 同上：谎报的 W 位已被 ackLease 清掉，回包必须回钳后的值。
 		ctx.Out = (&wire.LeaseBreakAck{
 			LeaseKey:   req.LeaseKey,
-			LeaseState: req.LeaseState,
+			LeaseState: state,
 		}).Append(ctx.Out)
-		ctx.Log.Debug("lease break 已确认", "lease_key", req.LeaseKey, "state", req.LeaseState)
+		ctx.Log.Debug("lease break 已确认", "lease_key", req.LeaseKey, "state", state)
 		return nil
 
 	default:
