@@ -148,7 +148,7 @@ func (m *metadataServer) handleGet(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "application/soap+xml; charset=utf-8")
+	w.Header().Set("Content-Type", "application/soap+xml")
 	w.Header().Set("Content-Length", fmt.Sprint(len(resp)))
 	_, _ = w.Write(resp)
 	snippet := string(resp)
@@ -174,14 +174,14 @@ func (m *metadataServer) buildGetResponse(relatesTo string) ([]byte, error) {
 		` xmlns:pub="` + nsPub + `"` +
 		` xmlns:pnpx="` + nsPnpx + `">`)
 	buf.WriteString(`<soap:Header>`)
+	buf.WriteString(`<wsa:To>` + anonymousRole + `</wsa:To>`)
+	buf.WriteString(`<wsa:Action>` + ActionGetResponse + `</wsa:Action>`)
+	buf.WriteString(`<wsa:MessageID>urn:uuid:` + newID + `</wsa:MessageID>`)
 	buf.WriteString(`<wsa:RelatesTo>`)
 	if err := escapeText(&buf, relatesTo); err != nil {
 		return nil, err
 	}
 	buf.WriteString(`</wsa:RelatesTo>`)
-	buf.WriteString(`<wsa:To>` + anonymousRole + `</wsa:To>`)
-	buf.WriteString(`<wsa:Action>` + ActionGetResponse + `</wsa:Action>`)
-	buf.WriteString(`<wsa:MessageID>urn:uuid:` + newID + `</wsa:MessageID>`)
 	buf.WriteString(`</soap:Header>`)
 	buf.WriteString(`<soap:Body><wsx:Metadata>`)
 
@@ -192,8 +192,8 @@ func (m *metadataServer) buildGetResponse(relatesTo string) ([]byte, error) {
 		return nil, err
 	}
 	buf.WriteString(`</wsdp:FriendlyName>`)
-	buf.WriteString(`<wsdp:FirmwareVersion></wsdp:FirmwareVersion>`)
-	buf.WriteString(`<wsdp:SerialNumber></wsdp:SerialNumber>`)
+	buf.WriteString(`<wsdp:FirmwareVersion>1.0</wsdp:FirmwareVersion>`)
+	buf.WriteString(`<wsdp:SerialNumber>1</wsdp:SerialNumber>`)
 	buf.WriteString(`</wsdp:ThisDevice></wsx:MetadataSection>`)
 
 	// ThisModel：型号与厂商。
@@ -215,19 +215,19 @@ func (m *metadataServer) buildGetResponse(relatesTo string) ([]byte, error) {
 	// Relationship：把它声明成一台**主机**（pub:Computer）。
 	// 这一段才是 Windows 决定"显示成电脑图标"的依据。
 	buf.WriteString(`<wsx:MetadataSection Dialect="` + nsDevProf + `/Relationship">`)
-	buf.WriteString(`<wsd:Relationship Type="` + nsDevProf + `/host">`)
-	buf.WriteString(`<wsd:Host>`)
+	buf.WriteString(`<wsdp:Relationship Type="` + nsDevProf + `/host">`)
+	buf.WriteString(`<wsdp:Host>`)
 	buf.WriteString(`<wsa:EndpointReference><wsa:Address>urn:uuid:`)
 	if err := escapeText(&buf, m.dev.UUID); err != nil {
 		return nil, err
 	}
 	buf.WriteString(`</wsa:Address></wsa:EndpointReference>`)
-	buf.WriteString(`<wsd:Types>pub:Computer</wsd:Types>`)
-	buf.WriteString(`<wsd:ServiceId>urn:uuid:`)
+	buf.WriteString(`<wsdp:Types>pub:Computer</wsdp:Types>`)
+	buf.WriteString(`<wsdp:ServiceId>urn:uuid:`)
 	if err := escapeText(&buf, m.dev.UUID); err != nil {
 		return nil, err
 	}
-	buf.WriteString(`</wsd:ServiceId>`)
+	buf.WriteString(`</wsdp:ServiceId>`)
 	// Windows 只把「已加入域或工作组」的计算机列进网络列表；
 	// <pub:Computer> 缺失会被当成 NotJoined 直接隐藏（MS-PBSD §2.2）。
 	computer := m.dev.ComputerName
@@ -244,7 +244,7 @@ func (m *metadataServer) buildGetResponse(relatesTo string) ([]byte, error) {
 		return nil, err
 	}
 	buf.WriteString(`</pub:Computer>`)
-	buf.WriteString(`</wsd:Host></wsd:Relationship></wsx:MetadataSection>`)
+	buf.WriteString(`</wsdp:Host></wsdp:Relationship></wsx:MetadataSection>`)
 
 	buf.WriteString(`</wsx:Metadata></soap:Body></soap:Envelope>`)
 	return buf.Bytes(), nil
