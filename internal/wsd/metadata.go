@@ -129,8 +129,8 @@ func (m *metadataServer) handleGet(w http.ResponseWriter, r *http.Request) {
 		"content_type", r.Header.Get("Content-Type"), "body_len", len(body))
 	if len(body) > 0 {
 		n := len(body)
-		if n > 300 {
-			n = 300
+		if n > 2000 {
+			n = 2000
 		}
 		m.log.Debug("WS-Transfer Get 请求片段", "from", r.RemoteAddr, "snippet", string(body[:n]))
 	}
@@ -151,7 +151,11 @@ func (m *metadataServer) handleGet(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/soap+xml; charset=utf-8")
 	w.Header().Set("Content-Length", fmt.Sprint(len(resp)))
 	_, _ = w.Write(resp)
-	m.log.Debug("已应答 WS-Transfer Get", "from", r.RemoteAddr)
+	snippet := string(resp)
+	if len(snippet) > 2000 {
+		snippet = snippet[:2000]
+	}
+	m.log.Debug("已应答 WS-Transfer Get", "from", r.RemoteAddr, "response", snippet)
 }
 
 // buildGetResponse 构造 GetResponse 的 SOAP 信封。
