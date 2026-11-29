@@ -423,8 +423,12 @@ func NewHeader(ptype uint8, callID uint32) Header {
 // 且 p_len 计入这个 NUL（Samba 的 IDL 是 `[value(strlen(x)+1)] uint16 size`）。
 // results 必须与客户端 bind 的 p_context_elem 一一对应，见 NegotiateResults。
 func MarshalBindAck(callID uint32, secAddr string, results []Result) []byte {
-	// port_any_t：NUL 结尾的字符串，p_len 含 NUL（C706 §12.6.4.4）。
-	secBytes := append([]byte(secAddr), 0)
+	// port_any_t：空地址写成 p_len=0 且不跟字符串（Manticore / Windows 兼容）；
+	// 非空时 p_len 含结尾 NUL（C706 §12.6.4.4）。
+	var secBytes []byte
+	if secAddr != "" {
+		secBytes = append([]byte(secAddr), 0)
+	}
 
 	// p_result_list: n_results(1)+reserved(1)+reserved2(2)+n*[result(2)+reason(2)+syntax(20)]
 	resBlock := make([]byte, 0, 4+24*len(results))

@@ -47,8 +47,10 @@ const (
 	nerrNetNameNotFound uint32 = 0x00000906 // NERR_NetNameNotFound (2310)
 )
 
-// secAddr 是 bind_ack 回送的 secondary address（MS-RPCE §2.2.2.4），必须是 "\\PIPE\\srvsvc"。
-const secAddr = "\x5C\x50\x49\x50\x45\x5C\x73\x72\x76\x73\x76\x63" // "\PIPE\srvsvc"
+// Windows 兼容：Manticore 等成熟 SMB 服务端在 bind_ack 里把 secondary address
+// 留空；回 "\PIPE\srvsvc" 时 smbclient 能接受，但 Windows 资源管理器会再次
+// 发同样的 Bind（等价于拒绝），点开共享时报 RPC 协议错误。
+const secAddr = ""
 
 // Handler 实现 dcerpc.Handler，负责 srvsvc 接口的 PDU 分发。
 type Handler struct {
