@@ -307,10 +307,10 @@ func (h *localHandle) SetAttr(attr *Attr, mask AttrMask) error {
 
 // setDOSAttributes 把 FILE_ATTRIBUTE_* 落到宿主机上。
 //
-// POSIX 上唯一有真实对应物的是 READONLY（写权限位）；
-// HIDDEN/SYSTEM/ARCHIVE 等只能忽略。
-// TODO: 阶段二可以像 Samba 那样存到 user.DOSATTRIB 扩展属性里，
-// 那样 Windows 客户端设置的隐藏属性就能持久化。
+// 先走 oscap.DOS().SetDOSAttributes：builtin 旁路真实记下客户端设置的
+// HIDDEN/SYSTEM/ARCHIVE 等位，native 档在 Windows 上写 NTFS 原生属性，
+// 因此这些位已经能持久化。拿不到该能力时才回落到平台逻辑，此时 POSIX 上
+// 唯一有真实对应物的是 READONLY（写权限位），其余位只能忽略。
 func (h *localHandle) setDOSAttributes(attrs uint32) error {
 	// 入库前滤掉客观事实位（bh3-F8）。Samba 对照：file_set_dosmode
 	// （source3/smbd/dosmode.c:953）先 & SAMBA_ATTRIBUTES_MASK；parse 侧对

@@ -79,6 +79,27 @@ jobs:
       - name: go-smb2 集成测试（进程内，第三类客户端）
         if: matrix.os == 'ubuntu-latest'
         run: go test -tags integration -count=1 ./test/integration/
+      - name: 优雅退出端到端冒烟（smoke tag）
+        # 防的是「写了 Shutdown 但被上游架空」这类接线级回归，
+        # 单元测试逐函数看都正确，只有端到端能发现。
+        if: matrix.os == 'ubuntu-latest'
+        run: go test -tags smoke -count=1 -v ./cmd/stupidsamba/
+      - name: mDNS 集成实测（integration tag，拒绝空转通过）
+        # responder_integration_test.go 不在 ./test/integration/ 下，此前只被
+        # 编译、从未执行；且组播不可用时 t.Skip 会静默放过。这里要求至少 1 个
+        # PASS 且 0 个 SKIP，避免「一盏从没亮过的灯」。
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/mdns-integration.log"
+          go test -tags integration -count=1 -v ./internal/mdns/ 2>&1 | tee "$log"
+          pass=$(grep -c -- '--- PASS:' "$log" || true)
+          skip=$(grep -c -- '--- SKIP:' "$log" || true)
+          echo "mDNS 集成结果: PASS=$pass SKIP=$skip"
+          if [ "$pass" -lt 1 ] || [ "$skip" -ne 0 ]; then
+            echo "要求至少 1 个 PASS 且 0 个 SKIP（拒绝环境跳过造成的空转通过）"
+            exit 1
+          fi
 
   # ---------------------------------------------------------------- 真实第三方客户端验收（AGENTS.md §3 矩阵）
   acceptance:
@@ -105,3 +126,17 @@ jobs:
         run: SMB_PORT=4446 SMB_USER=testuser SMB_PASS=testpass bash scripts/acceptance.sh impacket
       - name: 客户端 go-smb2 验收（AGENTS.md §3 矩阵 6，纯 Go 端到端）
         run: SMB_PORT=4447 SMB_USER=testuser SMB_PASS=testpass bash scripts/acceptance.sh gosmb2
+      # 下面六项是 scripts/acceptance.sh 早已具备、但 CI 此前从未调用的用例。
+      # 每次调用会自起 guest/strict/enc 等服务，端口按 1000 错开避免互相抢占。
+      - name: 方言矩阵验收（第三方客户端视角 2.0.2/2.1/3.0/3.0.2/3.1.1）
+        run: SMB_PORT=4450 SMB_USER=testuser SMB_PASS=testpass bash scripts/acceptance.sh dialects
+      - name: SMB 签名验收（第三方客户端视角）
+        run: SMB_PORT=4460 SMB_USER=testuser SMB_PASS=testpass bash scripts/acceptance.sh signing
+      - name: SMB3 加密验收（第三方客户端视角）
+        run: SMB_PORT=4470 SMB_USER=testuser SMB_PASS=testpass bash scripts/acceptance.sh encryption
+      - name: 只读共享验收（第三方客户端视角）
+        run: SMB_PORT=4480 SMB_USER=testuser SMB_PASS=testpass bash scripts/acceptance.sh readonly
+      - name: 认证与授权拒绝路径验收（第三方客户端视角）
+        run: SMB_PORT=4490 SMB_USER=testuser SMB_PASS=testpass bash scripts/acceptance.sh authfail
+      - name: guest 匿名访问验收（第三方客户端视角）
+        run: SMB_PORT=4500 SMB_USER=testuser SMB_PASS=testpass bash scripts/acceptance.sh guest

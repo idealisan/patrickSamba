@@ -38,7 +38,10 @@ func TestCaptureQueryFsInfoPayload(t *testing.T) {
 		reqs[infoKey{m.frame.scenario, m.hdr.MessageID}] = r
 	}
 	if len(reqs) == 0 {
-		t.Skip("抓包里没有 InfoType=FILESYSTEM 的 QUERY_INFO，无法比对")
+		// 现有 fixture 确实没有此类请求；补齐抓包后必须把这里改成红灯，
+		// 否则新增场景忘同步 fixture 会静默变成零断言通过。
+		// 详见 docs/reports/incomplete-features-and-gaps-20261129.md §5.3。
+		t.Skip("抓包里没有 InfoType=FILESYSTEM 的 QUERY_INFO，无法比对（fixture 待补）")
 	}
 
 	seen := map[string]int{}
@@ -100,7 +103,8 @@ func TestCaptureSambaFsAttributes(t *testing.T) {
 		}
 	}
 	if len(reqs) == 0 {
-		t.Skip("抓包里没有 FileFsAttributeInformation 查询")
+		// 同上：fixture 补齐后改为红灯，禁止长期静默跳过。
+		t.Skip("抓包里没有 FileFsAttributeInformation 查询（fixture 待补）")
 	}
 
 	var found bool
