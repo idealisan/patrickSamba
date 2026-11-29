@@ -756,7 +756,7 @@ func (l *LocalFS) Remove(p string) error {
 		l.forgetPathMetadata(host)
 		return nil
 	} else if !errors.Is(err, ErrNotSupported) {
-		return err
+		return mapError(err) // 例如文件不存在 → ErrNotFound
 	}
 
 	if err := os.Remove(host); err != nil {
@@ -850,7 +850,7 @@ func (l *LocalFS) Rename(oldPath, newPath string, replace bool) error {
 		dirf, derr := openOpDirHandle(l.res.Root(), newDir)
 		if derr != nil {
 			_ = f.Close()
-			return derr
+			return mapError(derr)
 		}
 		// Win32 的 FileRenameInfo 要求完整目标路径（且 RootDirectory 必须为 NULL），
 		// dirf 仍要先打开并校验，保证目标父目录在这一刻是安全的。
@@ -864,7 +864,7 @@ func (l *LocalFS) Rename(oldPath, newPath string, replace bool) error {
 		l.migratePathMetadata(src, dst)
 		return nil
 	} else if !errors.Is(err, ErrNotSupported) {
-		return err
+		return mapError(err)
 	}
 
 	// POSIX 回落：保持原有行为不变。

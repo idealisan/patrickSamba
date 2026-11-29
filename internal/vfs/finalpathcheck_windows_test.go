@@ -93,8 +93,6 @@ func TestRenameByHandleIgnoresPathSwap(t *testing.T) {
 		_ = src.Close()
 		t.Fatalf("openOpDirHandle: %v", err)
 	}
-	defer func() { _ = src.Close(); _ = dir.Close() }()
-
 	// 句柄打开之后把路径换掉，并在原路径放一个指向共享外的 junction。
 	if err := os.Rename(victim, filepath.Join(root, "victim.bak")); err != nil {
 		t.Fatal(err)
@@ -103,8 +101,12 @@ func TestRenameByHandleIgnoresPathSwap(t *testing.T) {
 
 	dst := filepath.Join(root, "dst.txt")
 	if err := renameByHandleFn(src, dir, dst, false); err != nil {
+		_ = src.Close()
+		_ = dir.Close()
 		t.Fatalf("renameByHandle: %v", err)
 	}
+	_ = src.Close()
+	_ = dir.Close()
 	got, err := os.ReadFile(dst)
 	if err != nil || string(got) != "A" {
 		t.Fatalf("改名应作用于句柄身份，读到 %q, %v；期望 \"A\"", got, err)
