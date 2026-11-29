@@ -225,7 +225,8 @@ func (m *metadataServer) buildGetResponse(relatesTo string) ([]byte, error) {
 		workgroup = "WORKGROUP"
 	}
 	buf.WriteString(`<pub:Computer>`)
-	if err := escapeText(&buf, computer+`\Workgroup:`+workgroup); err != nil {
+	// 成熟实现 wsdd 与 MS-PBSD 示例都用正斜杠：NAME/Workgroup:WG。
+	if err := escapeText(&buf, strings.ToUpper(computer)+`/Workgroup:`+strings.ToUpper(workgroup)); err != nil {
 		return nil, err
 	}
 	buf.WriteString(`</pub:Computer>`)

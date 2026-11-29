@@ -320,6 +320,54 @@ func buildMatchTo(action, relatesTo, to string, d deviceInfo) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// buildHello 构造主动宣告报文（WS-Discovery §4.1）。
+//
+// 成熟实现（wsdd / wsdd-native）都在启动时主动发 Hello：Windows 的
+// Function Discovery 不只被动等 Probe 应答，缓存里没有的主机靠 Hello 才会
+// 进入网络列表。只回 Probe 能通元数据但不一定能让 Windows 列出来。
+func buildHello(d deviceInfo) ([]byte, error) {
+	newID, err := newMessageID()
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	buf.WriteString(xml.Header)
+	buf.WriteString(`<soap:Envelope xmlns:soap="` + nsSOAP12 + `"` +
+		` xmlns:wsa="` + nsAddr + `"` +
+		` xmlns:wsd="` + nsDisc + `"` +
+		` xmlns:wsdp="` + nsDevProf + `"` +
+		` xmlns:pub="` + nsPub + `">`)
+	buf.WriteString(`<soap:Header>`)
+	buf.WriteString(`<wsa:To>` + discoveryAddress + `</wsa:To>`)
+	buf.WriteString(`<wsa:Action>` + ActionHello + `</wsa:Action>`)
+	buf.WriteString(`<wsa:MessageID>urn:uuid:` + newID + `</wsa:MessageID>`)
+	seqID := d.SequenceID
+	if seqID == "" {
+		seqID = "urn:uuid:" + d.UUID
+	}
+	buf.WriteString(fmt.Sprintf(`<wsd:AppSequence InstanceId="%d" SequenceId="`, d.InstanceID))
+	if err := escapeText(&buf, seqID); err != nil {
+		return nil, err
+	}
+	buf.WriteString(fmt.Sprintf(`" MessageNumber="%d"></wsd:AppSequence>`, d.MessageNumber))
+	buf.WriteString(`</soap:Header>`)
+	buf.WriteString(`<soap:Body><wsd:Hello>`)
+	buf.WriteString(`<wsa:EndpointReference><wsa:Address>urn:uuid:`)
+	if err := escapeText(&buf, d.UUID); err != nil {
+		return nil, err
+	}
+	buf.WriteString(`</wsa:Address></wsa:EndpointReference>`)
+	buf.WriteString(`<wsd:Types>wsdp:Device pub:Computer</wsd:Types>`)
+	buf.WriteString(`<wsd:XAddrs>`)
+	if err := escapeText(&buf, d.XAddrs); err != nil {
+		return nil, err
+	}
+	buf.WriteString(`</wsd:XAddrs>`)
+	buf.WriteString(fmt.Sprintf(`<wsd:MetadataVersion>%d</wsd:MetadataVersion>`, d.MetadataVersion))
+	buf.WriteString(`</wsd:Hello></soap:Body></soap:Envelope>`)
+	return buf.Bytes(), nil
+}
+
 // outerMatchElement 是 Body 里的复数包装：ProbeMatches / ResolveMatches。
 func outerMatchElement(action string) string {
 	if action == ActionResolveMatch {

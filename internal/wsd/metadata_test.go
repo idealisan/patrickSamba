@@ -19,7 +19,7 @@ func TestGetResponseDeclaresWorkgroupComputer(t *testing.T) {
 	s := string(got)
 	for _, want := range []string{
 		`xmlns:pub="` + nsPub + `"`,
-		`<pub:Computer>PATRICK-SAMBA\Workgroup:WORKGROUP</pub:Computer>`,
+		`<pub:Computer>PATRICK-SAMBA/Workgroup:WORKGROUP</pub:Computer>`,
 		`<pnpx:DeviceCategory>Computers</pnpx:DeviceCategory>`,
 		`<wsd:Types>pub:Computer</wsd:Types>`,
 	} {

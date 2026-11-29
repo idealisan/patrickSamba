@@ -197,6 +197,10 @@ func (r *Responder) Start(ctx context.Context) error {
 		return err
 	}
 
+	// 主动宣告：wsdd / wsdd-native 都这么做，Windows 的网络列表靠它把
+	// 从未见过的主机放进列表。启动后发一次，网卡多时逐张发。
+	r.sendHello()
+
 	if r.metaPort > 0 {
 		ms, err := newMetadataServer(r.metaPort, r.dev)
 		if err != nil {
@@ -420,6 +424,43 @@ func (r *Responder) replyAfterDelay(action, relatesTo, to string, src net.Addr, 
 }
 
 // writeUnicast 把应答写到源地址。
+// sendHello 在启动时向所有可用网卡的 WSD 组播组主动宣告自己。
+func (r *Responder) sendHello() {
+	r.seqMu.Lock()
+	r.seqNum++
+	dev := r.dev
+	dev.InstanceID = 1
+	dev.SequenceID = "urn:uuid:" + dev.UUID
+	dev.MessageNumber = r.seqNum
+	r.seqMu.Unlock()
+
+	for _, ifi := range r.ifaces {
+		dev.XAddrs = r.xaddrs(ifi.Index)
+		body, err := buildHello(dev)
+		if err != nil {
+			r.log.Warn("构造 WS-Discovery Hello 失败", "err", err)
+			continue
+		}
+		if r.conn4 != nil {
+			_, err = r.conn4.WriteTo(body,
+				&ipv4.ControlMessage{IfIndex: ifi.Index},
+				&net.UDPAddr{IP: groupIPv4, Port: Port})
+			if err != nil {
+				r.log.Debug("发送 IPv4 Hello 失败", "iface", ifi.Name, "err", err)
+			}
+		}
+		if r.conn6 != nil {
+			_, err = r.conn6.WriteTo(body,
+				&ipv6.ControlMessage{IfIndex: ifi.Index},
+				&net.UDPAddr{IP: groupIPv6, Port: Port})
+			if err != nil {
+				r.log.Debug("发送 IPv6 Hello 失败", "iface", ifi.Name, "err", err)
+			}
+		}
+		r.log.Debug("已发送 WS-Discovery Hello", "iface", ifi.Name)
+	}
+}
+
 func (r *Responder) writeUnicast(body []byte, dst net.Addr) error {
 	udp, ok := dst.(*net.UDPAddr)
 	if !ok {

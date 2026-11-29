@@ -106,6 +106,26 @@ func TestParseRequestResolve(t *testing.T) {
 	}
 }
 
+func TestBuildHelloIsWellFormed(t *testing.T) {
+	b, err := buildHello(deviceInfo{
+		UUID: "dev-uuid", XAddrs: "http://192.168.1.5:5357/dev-uuid",
+		MetadataVersion: 1, InstanceID: 7, MessageNumber: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []string{
+		ActionHello, discoveryAddress, "wsd:Hello",
+		"wsdp:Device pub:Computer", "http://192.168.1.5:5357/dev-uuid",
+		`InstanceId="7"`, `MessageNumber="1"`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("Hello 缺少 %q\n%s", want, s)
+		}
+	}
+}
+
 func TestBuildMatchIsWellFormed(t *testing.T) {
 	b, err := buildMatch(ActionProbeMatch, "urn:uuid:req-1", deviceInfo{
 		UUID: "dev-uuid", XAddrs: "http://192.168.1.5:5357/dev-uuid", MetadataVersion: 1,
