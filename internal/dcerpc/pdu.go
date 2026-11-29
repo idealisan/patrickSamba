@@ -422,7 +422,10 @@ func NewHeader(ptype uint8, callID uint32) Header {
 // secAddr 形如 `\PIPE\srvsvc`，**不要**自带 NUL —— 本函数负责补上，
 // 且 p_len 计入这个 NUL（Samba 的 IDL 是 `[value(strlen(x)+1)] uint16 size`）。
 // results 必须与客户端 bind 的 p_context_elem 一一对应，见 NegotiateResults。
-func MarshalBindAck(callID uint32, secAddr string, results []Result) []byte {
+func MarshalBindAck(callID uint32, secAddr string, results []Result, maxFrag uint16) []byte {
+	if maxFrag == 0 {
+		maxFrag = 4280 // 常见默认值（Windows 客户端通常声明 4280）
+	}
 	// port_any_t：空地址写成 p_len=0 且不跟字符串（Manticore / Windows 兼容）；
 	// 非空时 p_len 含结尾 NUL（C706 §12.6.4.4）。
 	var secBytes []byte
@@ -440,7 +443,6 @@ func MarshalBindAck(callID uint32, secAddr string, results []Result) []byte {
 		resBlock = append(resBlock, le32(r.Syntax.Version)...)
 	}
 
-	const maxFrag = 5840
 	body := make([]byte, 0, 64)
 	body = append(body, le16(maxFrag)...)
 	body = append(body, le16(maxFrag)...)

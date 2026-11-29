@@ -10,7 +10,7 @@ var le = binary.LittleEndian
 func TestMarshalBindAckRoundTrip(t *testing.T) {
 	const sec = "\x5C\x50\x49\x50\x45\x5C\x73\x72\x76\x73\x76\x63" // "\PIPE\srvsvc"
 	xfer := TransferSyntax{UUID: NDR32TransferSyntax, Version: NDR32TransferVersion}
-	b := MarshalBindAck(0x1234, sec, []Result{{Result: ResultAcceptance, Syntax: xfer}})
+	b := MarshalBindAck(0x1234, sec, []Result{{Result: ResultAcceptance, Syntax: xfer}}, 4280)
 
 	pdu, err := ParsePDU(b)
 	if err != nil {
@@ -171,7 +171,7 @@ func TestNegotiateResultsFromCapture(t *testing.T) {
 		t.Errorf("results[1] = %+v, want negotiate_ack + 特性位 0", results[1])
 	}
 
-	ack := MarshalBindAck(pdu.CallID, `\PIPE\srvsvc`, results)
+	ack := MarshalBindAck(pdu.CallID, `\PIPE\srvsvc`, results, 4280)
 	// 16 头 + (2+2+4) + (2 + 13 sec_addr + 1 对齐) + 4 + 2*24 = 92
 	if len(ack) != 92 {
 		t.Fatalf("bind_ack 长度 = %d, want 92", len(ack))
