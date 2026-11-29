@@ -108,6 +108,15 @@ func (h *Handler) handleBind(pdu *dcerpc.PDU) []byte {
 	// bind time feature negotiation 两个 context，p_result_list 必须一一对应，
 	// 少一项客户端就会按 frag_length 继续读、读不到而报 NT_STATUS_BUFFER_TOO_SMALL。
 	results, ok := dcerpc.NegotiateResults(pdu.ContextElems, srvsvcUUID)
+	for i, e := range pdu.ContextElems {
+		ts := make([]string, 0, len(e.TransferSyntaxes))
+		for _, t := range e.TransferSyntaxes {
+			ts = append(ts, fmt.Sprintf("%s/%d", t.UUID.String(), t.Version))
+		}
+		h.log().Debug("srvsvc: bind context", "index", i, "id", e.ContextID,
+			"abstract", e.AbstractSyntaxUUID.String(), "version", e.AbstractSyntaxVer,
+			"transfers", ts)
+	}
 	h.log().Debug("srvsvc: bind 协商", "contexts", len(pdu.ContextElems),
 		"results", len(results), "accepted", ok)
 	if !ok {
