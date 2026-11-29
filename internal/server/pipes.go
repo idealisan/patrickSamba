@@ -96,10 +96,19 @@ func (a *pipeAdapter) Transact(in []byte, maxOut int) ([]byte, error) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
+	slog.Default().Debug("pipe Transact output", "out_len", len(out),
+		"first_bytes", fmt.Sprintf("%x", out[:min(len(out), 16)]))
 	if maxOut > 0 && len(out) > maxOut {
 		return out[:maxOut], command.ErrPipeMoreData
 	}
 	return out, nil
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 // Close 实现 command.Pipe。
