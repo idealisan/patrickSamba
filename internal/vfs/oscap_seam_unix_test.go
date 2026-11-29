@@ -19,6 +19,7 @@ package vfs
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,6 +49,12 @@ func TestPortableWritesNothingToHostXattr(t *testing.T) {
 	host := hostPath(fs, "doc.txt")
 	requireHostXattr(t, host)
 
+	// 建文件时宿主可能自行注入扩展属性（例如 macOS 的 com.apple.provenance），
+	// 那与 portable 档的行为无关。取写入前的基线，判据 A 改为「写入不改变宿主属性」，
+	// 而不是「宿主属性为空」——既不误报，又不按属性名硬忽略。
+	before := append([]string(nil), hostXattrList(t, host)...)
+	slices.Sort(before)
+
 	// --- 1. 扩展属性
 	x := fs.xattrAt(host, nil)
 	if err := x.Set("com.apple.quarantine", []byte("q-value")); err != nil {
@@ -70,10 +77,12 @@ func TestPortableWritesNothingToHostXattr(t *testing.T) {
 		t.Fatalf("portable 档写 FinderInfo: %v", err)
 	}
 
-	// --- 判据 A：内核视角，宿主机上一个扩展属性都不该有。
-	if got := hostXattrList(t, host); len(got) != 0 {
-		t.Errorf("portable 档在宿主机上留下了扩展属性 %v —— "+
-			"「完全不碰 OS 可选能力」这个承诺没兑现", got)
+	// --- 判据 A：内核视角，portable 写入不该改变宿主机的扩展属性。
+	got := hostXattrList(t, host)
+	slices.Sort(got)
+	if !slices.Equal(got, before) {
+		t.Errorf("portable 档改变了宿主机的扩展属性：写入前 %v，写入后 %v —— "+
+			"「完全不碰 OS 可选能力」这个承诺没兑现", before, got)
 	}
 
 	// --- 判据 B：与 A 配对。数据必须真的还在，否则 A 可以靠「什么都没写成功」

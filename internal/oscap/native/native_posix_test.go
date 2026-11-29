@@ -159,7 +159,24 @@ func TestXattrNameSymmetry(t *testing.T) {
 	}
 	ref := oscap.Ref{Path: mkFile(t, root, "s.bin", 1)}
 
-	for _, name := range []string{"user.x", "plain", "com.apple.metadata\uf022kMDLabel"} {
+	// 建文件时宿主可能自行注入扩展属性（例如 macOS 的 com.apple.provenance），
+	// 那不是本用例写入的。先取基线，只对本用例真正 SetXattr 的名字做往返断言；
+	// 既不因系统注入误报，也不按属性名硬忽略（硬忽略会放过真回归）。
+	baseline, err := set.Xattr.ListXattr(ref)
+	if err != nil {
+		t.Fatalf("ListXattr(baseline): %v", err)
+	}
+	baselineSet := make(map[string]bool, len(baseline))
+	for _, n := range baseline {
+		baselineSet[n] = true
+	}
+
+	want := []string{"user.x", "plain", "com.apple.metadata\uf022kMDLabel"}
+	wantSet := make(map[string]bool, len(want))
+	for _, n := range want {
+		wantSet[n] = true
+	}
+	for _, name := range want {
 		if err := set.Xattr.SetXattr(ref, name, []byte(name)); err != nil {
 			t.Fatalf("SetXattr(%q): %v", name, err)
 		}
@@ -168,7 +185,16 @@ func TestXattrNameSymmetry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListXattr: %v", err)
 	}
+	listed := make(map[string]bool, len(names))
 	for _, name := range names {
+		listed[name] = true
+		if baselineSet[name] {
+			continue
+		}
+		if !wantSet[name] {
+			t.Errorf("ListXattr 多出了本用例未写入的属性 %q", name)
+			continue
+		}
 		v, err := set.Xattr.GetXattr(ref, name)
 		if err != nil {
 			t.Errorf("ListXattr 报出了 %q 却读不到它（对称性被破坏）: %v", name, err)
@@ -176,6 +202,11 @@ func TestXattrNameSymmetry(t *testing.T) {
 		}
 		if string(v) != name {
 			t.Errorf("名字 %q 读回的值是 %q —— 编解码没有落到同一个属性上", name, v)
+		}
+	}
+	for _, name := range want {
+		if !listed[name] {
+			t.Errorf("SetXattr(%q) 后 ListXattr 没有列出它", name)
 		}
 	}
 }
