@@ -125,6 +125,15 @@ func (m *metadataServer) handleGet(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "read body", http.StatusBadRequest)
 		return
 	}
+	m.log.Debug("收到 WS-Transfer Get", "from", r.RemoteAddr,
+		"content_type", r.Header.Get("Content-Type"), "body_len", len(body))
+	if len(body) > 0 {
+		n := len(body)
+		if n > 300 {
+			n = 300
+		}
+		m.log.Debug("WS-Transfer Get 请求片段", "from", r.RemoteAddr, "snippet", string(body[:n]))
+	}
 	action := soapAction(r)
 	if action != "" && action != ActionGet {
 		// 声明了别的 Action：这是给别的 WS-* 服务的请求，不该由我们应答。
