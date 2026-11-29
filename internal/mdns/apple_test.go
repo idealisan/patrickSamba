@@ -15,7 +15,7 @@ import (
 //
 //	_smb._tcp          port 445
 //	_device-info._tcp  port 0, TXT model=TimeCapsule8,119
-//	_adisk._tcp        port 0, TXT dk0=adVN=<share>,adVF=0x82
+//	_adisk._tcp        port 445（真实 SMB 端口）, TXT dk0=adVN=<share>,adVF=0x82
 //	                            TXT sys=waMa=0,adVF=0x100
 //
 // 这几个字符串是 macOS「时间机器」能否发现本服务的**唯一**依据，
@@ -115,7 +115,7 @@ func TestADiskServiceDef(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			d, ok := adiskServiceDef(tc.volumes)
+			d, ok := adiskServiceDef(tc.volumes, 445)
 			if ok != tc.wantOK {
 				t.Fatalf("ok = %v, 期望 %v", ok, tc.wantOK)
 			}
@@ -125,8 +125,8 @@ func TestADiskServiceDef(t *testing.T) {
 			if d.Type != "_adisk._tcp" {
 				t.Errorf("Type = %q, 期望 %q", d.Type, "_adisk._tcp")
 			}
-			if d.Port != 0 {
-				t.Errorf("Port = %d, 期望 0", d.Port)
+			if d.Port != 445 {
+				t.Errorf("Port = %d, 期望 445（Finder 发现后要能连上 SMB）", d.Port)
 			}
 			if !reflect.DeepEqual(d.TXT, tc.wantTXT) {
 				t.Errorf("TXT =\n  %q\n期望\n  %q", d.TXT, tc.wantTXT)
@@ -282,9 +282,10 @@ func TestAppleRecords(t *testing.T) {
 	if got := srv[strings.ToLower(instance+"._smb._tcp.local.")]; got != 445 {
 		t.Errorf("_smb SRV 端口 = %d, 期望 445", got)
 	}
-	// _adisk / _device-info 是「无端口」服务，SRV 里必须是 0。
-	if got, ok := srv[adiskInstance]; !ok || got != 0 {
-		t.Errorf("_adisk SRV 端口 = %d (存在=%v), 期望 0", got, ok)
+	// _adisk 必须宣告真实 SMB 端口，否则 Finder 里扫到的 Time Capsule
+	// 照 SRV 端口 0 去连必然失败（2026-11-29 真机现象）。
+	if got, ok := srv[adiskInstance]; !ok || got != 445 {
+		t.Errorf("_adisk SRV 端口 = %d (存在=%v), 期望 445", got, ok)
 	}
 	if got, ok := srv[devInstance]; !ok || got != 0 {
 		t.Errorf("_device-info SRV 端口 = %d (存在=%v), 期望 0", got, ok)
@@ -306,7 +307,7 @@ func TestAppleRecords(t *testing.T) {
 //
 // TXT 里的 "=" 与 "," 是 DNS-SD 的子分隔符，历史上很容易在编码环节被吃掉。
 func TestAppleRecordsPackable(t *testing.T) {
-	def, ok := adiskServiceDef([]string{"backup", "archive"})
+	def, ok := adiskServiceDef([]string{"backup", "archive"}, 445)
 	if !ok {
 		t.Fatal("adiskServiceDef 返回 ok=false")
 	}

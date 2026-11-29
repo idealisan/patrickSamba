@@ -40,10 +40,12 @@ const (
 	// avahi 配方里写的就是 <port>0</port>。
 	deviceInfoPort uint16 = 0
 
-	// adiskPort：_adisk._tcp 同样没有真实端口。
-	// 上面的 avahi 配方直接省略了 <port>（等价于 0）；另有一些配方写 9
-	// （discard 端口）。两种写法 macOS 都能识别，这里取 0。
-	adiskPort uint16 = 0
+	// _adisk._tcp 的 SRV 端口不再写 0。
+	//
+	// avahi 配方里省略 <port>（等价 0）只证明「macOS 能把卷列进_time machine
+	// 磁盘列表」；真机（2026-11-29）发现 Finder 里那个 Time Capsule 条目
+	// 照这个 SRV 去连，端口 0 必然失败。现在改为宣告真实 SMB 端口，
+	// 与 _smb._tcp 一致，让发现的条目可直接连接。
 )
 
 // adiskSysTXT 是 _adisk._tcp 的 "sys=" 条目，描述整台设备而不是单个卷。
@@ -132,7 +134,7 @@ func deviceInfoServiceDef(model string) serviceDef {
 // （shareNameInvalidChars），不会破坏 dkN= 的子格式。
 //
 // volumes 为空时返回 ok=false：没有可备份的卷就不该宣告这个服务。
-func adiskServiceDef(volumes []string) (serviceDef, bool) {
+func adiskServiceDef(volumes []string, port uint16) (serviceDef, bool) {
 	if len(volumes) == 0 {
 		return serviceDef{}, false
 	}
@@ -144,5 +146,5 @@ func adiskServiceDef(volumes []string) (serviceDef, bool) {
 	// （RFC 6763 §6.4），这里只是与配方保持一致，便于抓包比对。
 	txt = append(txt, adiskSysTXT)
 
-	return serviceDef{Type: serviceTypeADisk, Port: adiskPort, TXT: txt}, true
+	return serviceDef{Type: serviceTypeADisk, Port: port, TXT: txt}, true
 }

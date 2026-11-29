@@ -33,7 +33,7 @@ func New(cfg config.MDNS, port int, shares []config.Share) (*Responder, error) {
 		defs = append(defs, deviceInfoServiceDef(model))
 
 		if cfg.Apple.AdvertiseTimeMachine {
-			if def, ok := adiskServiceDef(timeMachineVolumes(shares)); ok {
+			if def, ok := adiskServiceDef(timeMachineVolumes(shares), uint16(port)); ok {
 				defs = append(defs, def)
 			}
 		}
