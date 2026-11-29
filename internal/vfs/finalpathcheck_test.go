@@ -65,8 +65,10 @@ func TestVerifyOpenedPathRejectsAndClosesHandle(t *testing.T) {
 	if captured == nil {
 		t.Fatal("hook 没有拿到已打开的句柄")
 	}
-	if _, err := captured.Stat(); !errors.Is(err, os.ErrClosed) {
-		t.Errorf("不合规句柄必须被关闭，Stat 返回 %v", err)
+	// Windows 上关闭后的错误码是 ERROR_INVALID_HANDLE，不一定 errors.Is(os.ErrClosed)；
+	// 这里只要求"不再是可用句柄"，跨平台语义一致。
+	if _, err := captured.Stat(); err == nil {
+		t.Error("不合规句柄必须被关闭，但 Stat 仍然成功")
 	}
 }
 

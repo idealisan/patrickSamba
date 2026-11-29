@@ -16,6 +16,18 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// canonRoot 把 t.TempDir 的短名（C:\Users\RUNNER~1\...）解析成规范长名，
+// 否则 GetFinalPathNameByHandleW 返回的 \\?\C:\Users\runneradmin\... 会被
+// winPathContains 的大小写敏感前缀比较误判成"共享外"。
+func canonRoot(t *testing.T, p string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
 func makeJunction(t *testing.T, link, target string) {
 	t.Helper()
 	out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput()
@@ -43,7 +55,7 @@ func openWinProbe(t *testing.T, path string, flags uint32) *os.File {
 }
 
 func TestCheckOpenedHostPathInsideOutside(t *testing.T) {
-	root := t.TempDir()
+	root := canonRoot(t, t.TempDir())
 	inside := filepath.Join(root, "a.txt")
 	if err := os.WriteFile(inside, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
@@ -67,7 +79,7 @@ func TestCheckOpenedHostPathInsideOutside(t *testing.T) {
 }
 
 func TestRenameByHandleIgnoresPathSwap(t *testing.T) {
-	root := t.TempDir()
+	root := canonRoot(t, t.TempDir())
 	victim := filepath.Join(root, "victim.txt")
 	if err := os.WriteFile(victim, []byte("A"), 0o644); err != nil {
 		t.Fatal(err)
@@ -102,7 +114,7 @@ func TestRenameByHandleIgnoresPathSwap(t *testing.T) {
 }
 
 func TestRemoveByHandleIgnoresPathSwap(t *testing.T) {
-	root := t.TempDir()
+	root := canonRoot(t, t.TempDir())
 	victim := filepath.Join(root, "victim.txt")
 	if err := os.WriteFile(victim, []byte("A"), 0o644); err != nil {
 		t.Fatal(err)
@@ -133,7 +145,7 @@ func TestRemoveByHandleIgnoresPathSwap(t *testing.T) {
 }
 
 func TestGetFinalPathBufferRetry(t *testing.T) {
-	root := t.TempDir()
+	root := canonRoot(t, t.TempDir())
 	path := filepath.Join(root, "a.txt")
 	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)

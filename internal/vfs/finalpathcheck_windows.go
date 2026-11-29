@@ -36,9 +36,26 @@ func openOperationHandle(root, path string) (*os.File, error) {
 
 // openOperationDirHandle 是 Rename 目标父目录的已校验句柄，
 // 作为 FILE_RENAME_INFO.RootDirectory 传入，使目标父目录也不可被换链。
+// RootDirectory 句柄必须带 SYNCHRONIZE，且不能带 OPEN_REPARSE_POINT
+// （否则 FILE_RENAME_INFO 会拒绝这个句柄）。它同样要做第二层校验。
 func openOperationDirHandle(root, dir string) (*os.File, error) {
-	return openOpHandleWithAccess(root, dir,
-		windows.FILE_TRAVERSE|windows.FILE_READ_ATTRIBUTES)
+	p, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return nil, ErrInvalidPath
+	}
+	h, err := windows.CreateFile(p,
+		windows.SYNCHRONIZE|windows.FILE_TRAVERSE|windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: dir, Err: err}
+	}
+	f := os.NewFile(uintptr(h), dir)
+	if err := checkOpenedHostPath(root, f); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 func openOpHandleWithAccess(root, path string, access uint32) (*os.File, error) {
@@ -73,18 +90,13 @@ type fileRenameInfo struct {
 
 // renameByHandle 在已校验的源句柄与父目录句柄上原子改名。
 //
-// FileNameLength 按**字节数**填（MS-FSCC FILE_RENAME_INFO），FileName 不带
-// 结尾 NUL。网上有「字符数 / 带 NUL」的相反说法，因此 Windows CI 的
-// TestRenameByHandleIgnoresPathSwap 必须真跑来固定这一写法。
+// FileName 带结尾 NUL，FileNameLength 按**字节数**填（含 NUL）。
+// 这是 SetFileInformationByHandle(FileRenameInfo) 的常见写法，由 Windows CI
+// 的 TestRenameByHandleIgnoresPathSwap 真跑固定；若 runner 上报
+// invalid parameter，先调整这两个字段而不是删掉用例。
 func renameByHandle(src, dstDir *os.File, name string, replace bool) error {
-	nameU16, err := windows.UTF16FromString(name)
-	if err != nil {
-		return ErrInvalidPath
-	}
-	if n := len(nameU16); n > 0 && nameU16[n-1] == 0 {
-		nameU16 = nameU16[:n-1]
-	}
-	if len(nameU16) == 0 {
+	nameU16, err := windows.UTF16FromString(name) // 含结尾 NUL
+	if err != nil || len(nameU16) == 0 {
 		return ErrInvalidPath
 	}
 	size := int(unsafe.Sizeof(fileRenameInfo{})) + (len(nameU16)-1)*2
@@ -94,7 +106,7 @@ func renameByHandle(src, dstDir *os.File, name string, replace bool) error {
 		ri.ReplaceIfExists = 1
 	}
 	ri.RootDirectory = windows.Handle(dstDir.Fd())
-	ri.FileNameLength = uint32(len(nameU16) * 2)
+	ri.FileNameLength = uint32(len(nameU16) * 2) // 含结尾 NUL
 	copy(unsafe.Slice(&ri.FileName[0], len(nameU16)), nameU16)
 	return windows.SetFileInformationByHandle(windows.Handle(src.Fd()),
 		windows.FileRenameInfo, (*byte)(unsafe.Pointer(&buf[0])), uint32(size))
