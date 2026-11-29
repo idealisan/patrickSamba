@@ -197,10 +197,6 @@ func (r *Responder) Start(ctx context.Context) error {
 		return err
 	}
 
-	// 主动宣告：wsdd / wsdd-native 都这么做，Windows 的网络列表靠它把
-	// 从未见过的主机放进列表。启动后发一次，网卡多时逐张发。
-	r.sendHello()
-
 	if r.metaPort > 0 {
 		ms, err := newMetadataServer(r.metaPort, r.dev)
 		if err != nil {
@@ -231,6 +227,12 @@ func (r *Responder) Start(ctx context.Context) error {
 			r.readLoop6(ctx)
 		}()
 	}
+
+	// 主动宣告：wsdd / wsdd-native 都这么做，Windows 的网络列表靠它把
+	// 从未见过的主机放进列表。必须在元数据 HTTP 端点启动之后再发 ——
+	// Windows 收到 Hello 后会立即去 XAddrs 拉元数据，早发会导致它拿到
+	// 连接拒绝并把这个主机标记为失败（christgau/wsdd#195 同类现象）。
+	r.sendHello()
 
 	r.log.Info("WS-Discovery 已启动",
 		"uuid", r.dev.UUID,
