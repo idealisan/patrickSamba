@@ -3,7 +3,6 @@ package server
 import (
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"strings"
 
@@ -85,23 +84,35 @@ func (a *pipeAdapter) Transact(in []byte, maxOut int) ([]byte, error) {
 		}
 		slog.Default().Debug("pipe Transact input", "bytes", fmt.Sprintf("%x", in[:n]))
 	}
-	if _, err := a.p.Write(in); err != nil {
-		return nil, err
+	// 把 handler 产出的响应**全部**交回 SMB 层，由 Open.pipeOut 保管。
+	// maxOut 仅作为后端单次取数上限，不再用来截断总长 —— 旧实现用
+	// io.ReadAll 抽干后只返回 out[:maxOut]，超出部分永久丢弃，客户端
+	// 拿更大缓冲重试也取不到完整 PDU。后端 dcerpc.Pipe.Transact 自带
+	// ErrMoreData + Transact(nil, n) 的续取契约，正好用在这里。
+	const fetchChunk = 64 * 1024
+	const responseHardMax = 4 << 20
+	chunkCap := fetchChunk
+	if maxOut > 0 && maxOut < chunkCap {
+		chunkCap = maxOut
 	}
-
-	// 一次性把 handler 产出的响应全部读出来。
-	// maxOut 只用于**截断**，不能用来决定读多少 —— 剩下的字节还要留给
-	// 后续的 READ，丢掉就会让客户端解不出完整的 PDU。
-	out, err := io.ReadAll(a.p)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
+	all := make([]byte, 0, chunkCap)
+	chunk, err := a.p.Transact(in, chunkCap)
+	for {
+		if err != nil && !errors.Is(err, dcerpc.ErrMoreData) {
+			return nil, err
+		}
+		all = append(all, chunk...)
+		if len(all) > responseHardMax {
+			return nil, fmt.Errorf("pipe 响应超过 %d 字节上限", responseHardMax)
+		}
+		if !errors.Is(err, dcerpc.ErrMoreData) {
+			break
+		}
+		chunk, err = a.p.Transact(nil, chunkCap)
 	}
-	slog.Default().Debug("pipe Transact output", "out_len", len(out),
-		"bytes", fmt.Sprintf("%x", out[:min(len(out), 256)]))
-	if maxOut > 0 && len(out) > maxOut {
-		return out[:maxOut], command.ErrPipeMoreData
-	}
-	return out, nil
+	slog.Default().Debug("pipe Transact output", "out_len", len(all),
+		"bytes", fmt.Sprintf("%x", all[:min(len(all), 256)]))
+	return all, nil
 }
 
 func min(a, b int) int {

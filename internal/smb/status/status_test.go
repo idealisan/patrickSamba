@@ -32,6 +32,7 @@ func TestKnownValues(t *testing.T) {
 		{MoreProcessingRequired, 0xC0000016, "STATUS_MORE_PROCESSING_REQUIRED"},
 		{AccessDenied, 0xC0000022, "STATUS_ACCESS_DENIED"},
 		{BufferTooSmall, 0xC0000023, "STATUS_BUFFER_TOO_SMALL"},
+		{PipeBusy, 0xC00000AE, "STATUS_PIPE_BUSY"},
 		{ObjectNameNotFound, 0xC0000034, "STATUS_OBJECT_NAME_NOT_FOUND"},
 		{ObjectNameCollision, 0xC0000035, "STATUS_OBJECT_NAME_COLLISION"},
 		{ObjectPathNotFound, 0xC000003A, "STATUS_OBJECT_PATH_NOT_FOUND"},

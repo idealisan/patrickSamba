@@ -138,10 +138,6 @@ func ioctlPipeTransceive(ctx *Context, req *wire.IoctlRequest) error {
 	if !open.IsPipe() {
 		return status.InvalidDeviceRequest
 	}
-	if len(req.Input) == 0 {
-		return status.InvalidParameter
-	}
-
 	maxOut := int(req.MaxOutputResponse)
 	if maxOut <= 0 {
 		return status.InvalidParameter
@@ -151,12 +147,29 @@ func ioctlPipeTransceive(ctx *Context, req *wire.IoctlRequest) error {
 		maxOut = int(ctx.Conn.MaxTransactSize)
 	}
 
-	terr := open.PipeTransact(req.Input, maxOut)
-	if terr != nil && !errors.Is(terr, ErrPipeMoreData) {
-		ctx.Log.Warn("命名管道 transceive 失败", "pipe", open.Path, "err", terr)
-		return status.FromVFSError(terr)
+	busy := open.pipeBusy()
+	if len(req.Input) == 0 {
+		// 空输入 transceive 是合法的「继续取剩余」用法（Manticore
+		// rpcpipe.go:263-267）：有 pending 才允许，且不能算 busy 违规。
+		if !busy {
+			return status.InvalidParameter
+		}
+	} else {
+		if busy {
+			return status.PipeBusy
+		}
+		terr := open.PipeTransact(req.Input, maxOut)
+		if terr != nil && !errors.Is(terr, ErrPipeMoreData) {
+			ctx.Log.Warn("命名管道 transceive 失败", "pipe", open.Path, "err", terr)
+			return status.FromVFSError(terr)
+		}
 	}
 
+	// 预检必须发生在 PipeRead 消费之前：一旦消费了 pipeOut 再回
+	// BufferTooSmall，客户端拿更大缓冲重试也只剩空响应。
+	if maxOut < dcerpcHeaderSize {
+		return status.BufferTooSmall
+	}
 	data := open.PipeRead(maxOut)
 	if err := appendIoctlResponse(ctx, req, data); err != nil {
 		return err

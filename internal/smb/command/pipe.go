@@ -1,6 +1,7 @@
 package command
 
 import (
+	"encoding/binary"
 	"errors"
 
 	"github.com/idealisan/patrickSamba/internal/auth"
@@ -12,6 +13,31 @@ import (
 // `internal/dcerpc` —— DCERPC 是 IPC$ 之上的载荷，不是 SMB 协议的一部分。
 // 这里只定义消费侧接口，具体实现由 `internal/dcerpc` 提供、由 `cmd/` 装配。
 // 这样 SMB 层对「管道里跑什么」一无所知，dcerpc 也不必知道 SMB。
+
+// DCERPC 公共头的镜像常量：本包不 import internal/dcerpc（AGENTS.md §5 分层），
+// 但 READ 必须按 PDU 边界切消息。改动 dcerpc/pdu.go 的 headerSize /
+// dcerpc/pipe.go 的端序判断时，请同步这里。
+const (
+	dcerpcHeaderSize = 16
+	dcerpcFragLenOff = 8
+)
+
+// dcerpcMessageLen 从 PDU 公共头读 frag_length，供 PipeRead 按消息边界切分。
+// 畸形或未收齐时退化为「整段当一条消息」，避免客户端永远读不到数据。
+func dcerpcMessageLen(b []byte) int {
+	if len(b) < dcerpcHeaderSize {
+		return 0
+	}
+	var order binary.ByteOrder = binary.LittleEndian
+	if (b[4]>>4)&0x0F == 0 {
+		order = binary.BigEndian
+	}
+	n := int(order.Uint16(b[dcerpcFragLenOff : dcerpcFragLenOff+2]))
+	if n < dcerpcHeaderSize || n > len(b) {
+		return len(b)
+	}
+	return n
+}
 
 // 命名管道相关错误。
 var (

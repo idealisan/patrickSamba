@@ -314,6 +314,13 @@ func writePipe(ctx *Context, open *Open, req *wire.WriteRequest) error {
 		ctx.Out = (&wire.WriteResponse{}).Append(ctx.Out)
 		return nil
 	}
+	// 上一条响应还没被读完时不能再写，否则两条响应会叠加。
+	// 真实命名管道回 STATUS_PIPE_BUSY，客户端读完后再重试。
+	if open.pipeBusy() {
+		ctx.Log.Debug("管道上一响应未读完，拒绝新 WRITE", "pipe", open.Path,
+			"pending", open.PipePending())
+		return status.PipeBusy
+	}
 
 	// 管道响应的上限用协商出的 MaxReadSize —— 客户端此刻还没告诉我们
 	// 它打算用多大的缓冲来读，用读上限是安全且足够的估计。

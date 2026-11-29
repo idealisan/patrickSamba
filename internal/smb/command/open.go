@@ -92,6 +92,10 @@ type Open struct {
 	// 客户端用 WRITE+READ 两步做 DCERPC 调用时，WRITE 阶段产生的响应
 	// 先存在这里，READ 阶段分批吐出。
 	pipeOut []byte
+	// pipeMsgRemaining 是当前 DCERPC PDU 尚未交付的字节数。
+	// ==0 表示下一次 PipeRead 要从 pipeOut 头部重新解析一条消息的 frag_length；
+	// 中途绝不能重解析，否则会把 PDU 中间当头。
+	pipeMsgRemaining int
 
 	closed bool
 }
@@ -109,10 +113,22 @@ func (o *Open) PipeTransact(in []byte, maxOut int) error {
 
 	out, err := o.Pipe.Transact(in, maxOut)
 	// ErrPipeMoreData 时 out 仍是有效的截断前缀，要一并缓存。
+	if len(o.pipeOut) == 0 {
+		o.pipeMsgRemaining = 0
+	}
 	if out != nil {
 		o.pipeOut = append(o.pipeOut, out...)
 	}
 	return err
+}
+
+// pipeBusy 报告上一条响应是否还有未读字节。
+// 真实命名管道在 busy 时对新 WRITE/TRANSCEIVE 回 STATUS_PIPE_BUSY，
+// 否则两条响应会叠加到 pipeOut，交付顺序错乱。
+func (o *Open) pipeBusy() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return len(o.pipeOut) > 0
 }
 
 // PipeRead 从待读缓冲取走至多 max 字节。返回的切片是缓冲的副本。
@@ -123,10 +139,21 @@ func (o *Open) PipeRead(max int) []byte {
 	if len(o.pipeOut) == 0 {
 		return nil
 	}
-	n := min(max, len(o.pipeOut))
+	// 仅在新 PDU 起点解析头；PDU 中途重解析会把中间字节当成 frag_length。
+	if o.pipeMsgRemaining == 0 {
+		o.pipeMsgRemaining = dcerpcMessageLen(o.pipeOut)
+	}
+	n := o.pipeMsgRemaining
+	if max > 0 && n > max {
+		n = max // 客户端缓冲小：截到 max，剩余留在 pipeOut
+	}
+	if n > len(o.pipeOut) {
+		n = len(o.pipeOut)
+	}
 	out := make([]byte, n)
 	copy(out, o.pipeOut[:n])
 	o.pipeOut = o.pipeOut[n:]
+	o.pipeMsgRemaining -= n
 	return out
 }
 
@@ -240,6 +267,7 @@ func (o *Open) close() {
 	o.Handle = nil
 	o.Pipe = nil
 	o.pipeOut = nil
+	o.pipeMsgRemaining = 0
 	o.mu.Unlock()
 
 	// 摘除共享模式登记。这里是所有句柄消失路径的唯一汇合处
