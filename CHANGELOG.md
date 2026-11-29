@@ -5,7 +5,47 @@
 
 ---
 
-## v0.7.3（2026-09-07，正式版）
+## v0.7.4（2026-11-29，正式版）
+
+> 本版只修 bug，不新增能力。两处都是**首次 Windows 真机端到端验收**才暴露出来的
+> 协议错误：一个决定设备是否进「网络」列表，一个决定能否点开共享。
+> 修复后已在 Windows 客户端实测：网络列表中出现 `PATRICK-SAMBA`，点开能看到
+> `public` / `IPC$` 共享及目录内容；社区 `wsdd` 已停用，全套发现协议由本服务自供给。
+
+### 一、WSD 元数据命名空间错误 —— 设备不进 Windows 网络列表
+
+GetResponse 里 `Relationship / Host / Types / ServiceId` 用的是 `wsd:`（WS-Discovery
+命名空间），而 Windows Function Discovery 按 devprof 命名空间定位
+`Relationship → Host → pub:Computer`。元素名对了但命名空间错了，Windows 认定该设备
+不是「已加入工作组的计算机」，直接不显示。
+
+- 四个元素及其结束标签统一改为 `wsdp:`（devprof），与 `wsdd` / `wsdd-native` /
+  `wsdd2` 三份参考实现一致。
+- 顺带对齐：`FirmwareVersion` / `SerialNumber` 由空元素改为 `1.0` / `1`；
+  `wsa:RelatesTo` 移到 Header 末尾；`Content-Type` 去掉 `; charset=utf-8`；
+  配置用 `interfaces: [eth0]` 限定单网卡，对齐社区 `wsdd -i eth0`。
+- 回归断言：`TestGetResponseDeclaresWorkgroupComputer` 新增四个 `wsdp:` 前缀与
+  `</wsdp:Host></wsdp:Relationship>` 检查。
+
+### 二、DCERPC `bind_ack.assoc_group_id=0` —— 点开共享报 RPC 协议错误
+
+C706 §12.6.4.3 规定客户端发 0 表示请求服务端分配关联组，服务端**必须回非零值**。
+我们硬编码回 0，Windows 收后不进入 `CONTEXT_NEGOTIATED`，反复重发同一个 Bind，
+始终不发 `NetrShareEnum`，最终报「远程过程调用(RPC)协议出错」。
+
+- `MarshalBindAck` 新增 `assocGroup` 参数：客户端非 0 则回显，为 0 则分配 `0x1234`
+  （与 Manticore 一致）。
+- 顺带对齐三处与成熟实现的字节差异：`secondary address` 留空、`max_xmit/recv`
+  回显客户端 `MaxRecvFrag`、bind-time feature 的 reason 回显支持位 `0x02`。
+- 回归断言：`TestMarshalBindAckRoundTrip` 校验 `AssocGroupID == 0x1234`；
+  `TestNegotiateResultsFromCapture` 校验 feature 位为 `0x0002`。
+
+### 三、验证
+
+- 本地：`gofmt` / `go test`（`internal/wsd`、`internal/dcerpc`、`internal/server`）全绿。
+- CI：Gates 七关全绿（含 gate-integrity）；Extended Tests 全绿（含 smoke、mDNS
+  集成、方言/签名/加密/只读/认证失败/guest 六步第三方客户端验收）。
+- **真机 A 档证据**：Windows 10/11 网络列表可见并点开成功（本次首次取得）。
 
 > 本版只修 bug 与文档，不新增能力。三处代码改动全是 v0.7.2 引入或暴露的：
 > 两条会**真正打挂服务 / 读错数据**的缺陷，以及一批与当前行为矛盾的注释。

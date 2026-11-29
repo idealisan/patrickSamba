@@ -218,7 +218,10 @@
 - `CGO_ENABLED=0 go build ./...`：通过
 - `CGO_ENABLED=0 go test ./...`：全绿（在恢复 fixture skip 后）
 - `.github/workflows/ci.yml` YAML 解析：通过
-- GitHub Actions 上的新步骤**尚未实跑**，需在下次 push/PR 后观察 run 结果。
+- GitHub Actions 上的新步骤**已实跑并通过**（run `46241074945`，2026-11-29）：
+  `smoke`、mDNS 集成在 ubuntu-latest 真实执行且 PASS（windows/macos runner 按设计跳过），
+  六步第三方客户端验收（方言 / 签名 / 加密 / 只读 / 认证失败 / guest）全部 green；
+  端口错开方案稳定。原「尚未实跑」记录已闭合，见 §12.1。
 
 ---
 
@@ -228,6 +231,8 @@
 
 1. 观察新 CI run：`smoke` 与 mDNS 两步是否真实执行；mDNS 若因 runner 无组播而全 SKIP，门禁会红——届时需决定是调整 runner 还是调整门禁口径。
 2. 观察 6 个新增第三方客户端验收步骤：端口错开是否足够、`dialects` 等用例在 CI 环境是否稳定。
+
+> **状态更新（2026-11-29）**：上面两条已闭合，实测全绿，详见 §8.2 / §12.1。
 
 ### 第二批：fixture 与假阳性判据
 
@@ -308,3 +313,55 @@
 - 本机验证：`gofmt` 空、`go build ./...`、`go test ./...`、`GOOS=windows go build/vet`、Windows 测试二进制编译全部通过。
 - Windows CI 真跑：`finalpathcheck_windows_test.go` 的 `TestCheckOpenedHostPathInsideOutside`、`TestRenameByHandleIgnoresPathSwap`、`TestRemoveByHandleIgnoresPathSwap` 等会通过 `windows-latest` 的 `go test ./...` 执行；`mklink /J` 失败用 `t.Fatal` 而不是 `t.Skip`，避免空转通过。
 - 残留（未解决，文档化）：带 `O_CREATE`/`O_TRUNC` 的打开破坏发生在反查之前；`Mkdir`/`Link` 的父目录换链；路径式 `Stat` 的元数据读取窗口。彻底解决需要 fd-relative 的 `NtCreateFile(RootDirectory)` 一类操作。
+
+---
+
+## 12. 2026-11-29 Windows 真机兼容修复后的追加盘点
+
+> 按 §7.5 禁删令，本节以追加方式记录当天新发现的事实，优先于前文。
+> 当天修好了两处**真机暴露**的协议错误（WSD `wsdp` 命名空间、DCERPC
+> `assoc_group_id`），但为定位它们所做的逐字节审查同时暴露了一批**尚未触发**
+> 的结构性欠账。前文 §1–§11 撰写时还没有这批发现。
+
+### 12.1 已闭合的记录
+
+| 前文条目 | 当前状态 | 证据 |
+|---|---|---|
+| §8.1 / §9 第一批「CI 新步骤尚未实跑」 | **已闭合，全绿** | run `46241074945`：`smoke` 与 mDNS 集成在 ubuntu-latest 真跑 PASS；六步第三方客户端验收（方言/签名/加密/只读/认证失败/guest）全 green |
+| §1 / §2 未列 Windows 网络发现与点开共享的验收 | **首次取得 A 档证据** | Windows 10/11 网络列表可见 `PATRICK-SAMBA`，点开可见 `public` / `IPC$` 及目录内容；社区 `wsdd` 已停用，发现协议自供给 |
+| CHANGELOG 无 v0.7.4 正文 | **已补** | `CHANGELOG.md` 的 v0.7.4 段 |
+
+### 12.2 新发现：DCERPC 层结构性欠账（尚未触发，按风险排序）
+
+本次 Windows 的 Bind 恰好无认证、只用 context 0、只有两个共享，所以以下缺陷
+**没有在真机暴露**；换客户端、带 NTLM 认证、多共享或续协商时可能复现。
+
+| 优先级 | 缺陷 | 影响 | 位置 |
+|---|---|---|---|
+| P1 | `alter_context` 与 Bind 共用 `handleBind`，应答 PTYPE 回 12 而非 15 | Windows 续协商收到错误 PDU 类型会重试 | `internal/dcerpc/srvsvc/srvsvc.go:95-97`、`pdu.go:455`；Manticore `rpcserver.go:394-399` |
+| P1 | response / fault 的 `context_id` 硬编码 0，不回显请求 | 客户端改用非 0 context 时响应被丢弃 | `internal/dcerpc/pdu.go:484,523` |
+| P1 | 无 association 状态：不记录 bind 接受的 context、不校验请求 context | 任意 context 的请求都会被处理并回错 context | `internal/dcerpc/srvsvc/srvsvc.go` 整体 |
+| P1 | 忽略 bind 的 auth verifier，bind_ack 无 sec_trailer | 带 NTLM 的 Bind 会一直等 CHALLENGE（本次无 auth 才未触发） | `internal/dcerpc/pdu.go:321-359,425-464` |
+| P2 | 公共头 `frag_length/auth_length/call_id` 硬编码小端解析 | 大端 PDU 解析错（Windows 固定小端，暂不触发） | `internal/dcerpc/pdu.go:236-238` |
+| P2 | 响应不分片，`alloc_hint` 语义不全 | 共享数多到 stub 超过协商的 4280 字节时报缓冲错 | `internal/dcerpc/pdu.go:481-498`、`srvsvc.go:236-274`；Manticore `rpcserver.go:559-619` |
+
+### 12.3 新发现：SMB 管道层结构性欠账（尚未触发）
+
+| 优先级 | 缺陷 | 影响 | 位置 |
+|---|---|---|---|
+| P1 | `pipeAdapter.Transact` 用 `io.ReadAll` 抽干 outBuf，只返回 `out[:maxOut]`，超出部分丢掉；注释声称留给后续 READ 与代码相反 | 大响应尾部永久丢失，客户端拿更大缓冲重试也拿不到 | `internal/server/pipes.go:95-104`；Manticore `rpcpipe.go:258-314` 保留 pending |
+| P1 | `Open.pipeOut` 是扁平字节流，`PipeRead(max)` 按裸字节切，无 PDU 边界 | 一次 READ 可能把两个 DCERPC PDU 拼在一起返回 | `internal/smb/command/open.go:91-94,118-138`；Manticore `smb_v20/server/pipe.go:62-79` |
+| P1 | `writePipe` / `ioctlPipeTransceive` 无 busy 检查，上一条未读完仍接受新 WRITE | 响应叠加到 pipeOut | `internal/smb/command/read_write.go:312-329`、`ioctl.go:131-169`；Manticore `smb_v20/server/pipe.go:188-191` |
+| P2 | `ioctlPipeTransceive` 拒绝空输入 | 客户端无法用空输入 transceive 取超长响应的剩余部分 | `internal/smb/command/ioctl.go:141-143` |
+| P2 | BufferTooSmall 检查在 `PipeRead` 消费响应之后 | 重试时响应已被消费，拿到空 | `internal/smb/command/ioctl.go:154-167` |
+| P2 | 管道空读回 `STATUS_END_OF_FILE`（真实管道应为 `STATUS_PIPE_EMPTY`） | 客户端可能当成管道关闭 | `internal/smb/command/read_write.go:168-174` |
+| P2 | CREATE 遇反斜杠直接 `ObjectNameInvalid`，`\PIPE\srvsvc` 走不到兜底 | 用完整管道名的客户端直接失败 | `internal/smb/command/create.go:412-416` |
+
+### 12.4 追加的工作建议（并入 §9）
+
+- **第一批（P0，已完成）**：补 CHANGELOG v0.7.4；订正 §8.1 / §9 第一批的「尚未实跑」记录；把 §12.2 / §12.3 纳入盘点。
+- **第二批（P1）**：先修 §12.3 的 pending 保留 / PDU 边界读 / PIPE_BUSY 背压（直接影响点开共享稳定性），
+  再修 §12.2 的 alter_context PTYPE / context_id 透传 / association 状态 / 认证。每修一条配一个能先红后绿的回归用例。
+- **第三批（P2）**：§12.2 的分片与端序、§12.3 的空输入 transceive / BufferTooSmall 顺序 / PIPE_EMPTY / CREATE 名字归一化。
+- 所有 P1/P2 代码改动完成后需重新部署电视盒子，并请 Windows 真机再点开一次确认无回归；
+  仅本地单测通过不足以判定真机兼容。
