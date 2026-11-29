@@ -28,10 +28,12 @@ const (
 	nsAddr    = "http://schemas.xmlsoap.org/ws/2004/08/addressing"
 	nsDisc    = "http://schemas.xmlsoap.org/ws/2005/04/discovery"
 	nsDevProf = "http://schemas.xmlsoap.org/ws/2006/02/devprof"
-	// nsPub 是 Windows 的 Function Discovery 用的「publication」命名空间，
-	// 类型 pub:Computer 就来自这里 —— 它才是"在 Windows 网络里显示为一台
-	// 电脑"的关键，光有 wsdp:Device 只会被识别成一个通用设备。
-	nsPub = "http://schemas.microsoft.com/windows/2006/09/09/pub"
+	// nsPub 是 Windows「 publication services」命名空间。MS-PBSD 的例子与
+	// Kodi 的 WSD 实现都用它；pub:Computer 类型与 <pub:Computer> 元素都在
+	// 这个命名空间里（早期写成 2006/09/09 是错的，Windows 不认）。
+	nsPub = "http://schemas.microsoft.com/windows/pub/2005/07"
+	// nsPnpx 用于 ThisModel 里的 DeviceCategory=Computers。
+	nsPnpx = "http://schemas.microsoft.com/windows/pnpx/2005/10"
 )
 
 // Action URI（WS-Discovery §5）。
@@ -224,6 +226,10 @@ type deviceInfo struct {
 	MetadataVersion uint64
 	// FriendlyName 是元数据里的显示名（Windows 网络列表里看到的名字）。
 	FriendlyName string
+	// ComputerName / Workgroup 用于 <pub:Computer> 的「加入工作组」声明。
+	// Windows 只显示声明了域或工作组的计算机，缺这个元素会被当成 NotJoined 隐藏。
+	ComputerName string
+	Workgroup    string
 	// AppSequence 三元组（WS-Discovery §7 / MS-WSD AppSequence Validation Rules）。
 	// Windows 会校验它们；缺失或不递增会让 ProbeMatch 被直接丢弃。
 	InstanceID    uint64

@@ -157,7 +157,8 @@ func (m *metadataServer) buildGetResponse(relatesTo string) ([]byte, error) {
 		` xmlns:wsa="` + nsAddr + `"` +
 		` xmlns:wsd="` + nsDisc + `"` +
 		` xmlns:wsdp="` + nsDevProf + `"` +
-		` xmlns:pub="` + nsPub + `">`)
+		` xmlns:pub="` + nsPub + `"` +
+		` xmlns:pnpx="` + nsPnpx + `">`)
 	buf.WriteString(`<soap:Header>`)
 	buf.WriteString(`<wsa:RelatesTo>`)
 	if err := escapeText(&buf, relatesTo); err != nil {
@@ -187,6 +188,7 @@ func (m *metadataServer) buildGetResponse(relatesTo string) ([]byte, error) {
 	buf.WriteString(`<wsdp:Manufacturer>stupidSamba</wsdp:Manufacturer>`)
 	buf.WriteString(`<wsdp:ManufacturerUrl>https://github.com/idealisan/patrickSamba</wsdp:ManufacturerUrl>`)
 	buf.WriteString(`<wsdp:ModelName>stupidSamba File Server</wsdp:ModelName>`)
+	buf.WriteString(`<pnpx:DeviceCategory>Computers</pnpx:DeviceCategory>`)
 	if m.dev.PresentationURL != "" {
 		buf.WriteString(`<wsdp:PresentationUrl>`)
 		if err := escapeText(&buf, m.dev.PresentationURL); err != nil {
@@ -212,6 +214,21 @@ func (m *metadataServer) buildGetResponse(relatesTo string) ([]byte, error) {
 		return nil, err
 	}
 	buf.WriteString(`</wsd:ServiceId>`)
+	// Windows 只把「已加入域或工作组」的计算机列进网络列表；
+	// <pub:Computer> 缺失会被当成 NotJoined 直接隐藏（MS-PBSD §2.2）。
+	computer := m.dev.ComputerName
+	if computer == "" {
+		computer = m.dev.FriendlyName
+	}
+	workgroup := m.dev.Workgroup
+	if workgroup == "" {
+		workgroup = "WORKGROUP"
+	}
+	buf.WriteString(`<pub:Computer>`)
+	if err := escapeText(&buf, computer+`\Workgroup:`+workgroup); err != nil {
+		return nil, err
+	}
+	buf.WriteString(`</pub:Computer>`)
 	buf.WriteString(`</wsd:Host></wsd:Relationship></wsd:MetadataSection>`)
 
 	buf.WriteString(`</wsd:Metadata></soap:Body></soap:Envelope>`)

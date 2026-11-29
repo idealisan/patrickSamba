@@ -132,6 +132,7 @@ func newWSD(cfg *config.Config, log *slog.Logger) (discovery, error) {
 		// WS-Discovery 的显示名用 SMB 服务器名：与 mDNS 实例名、
 		// NetBIOS 名保持同一个，客户端看到的三处才是同一个东西。
 		Name:         cfg.Server.Name,
+		Workgroup:    cfg.Server.Domain,
 		UUID:         cfg.WSDiscovery.UUID,
 		MetadataPort: cfg.WSDiscovery.MetadataPort,
 	})

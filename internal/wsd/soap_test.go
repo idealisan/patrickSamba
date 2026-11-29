@@ -22,7 +22,7 @@ const probeTemplate = `<?xml version="1.0" encoding="utf-8"?>
     xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing"
     xmlns:wsd="http://schemas.xmlsoap.org/ws/2005/04/discovery"
     xmlns:wsdp="http://schemas.xmlsoap.org/ws/2006/02/devprof"
-    xmlns:pub="http://schemas.microsoft.com/windows/2006/09/09/pub">
+    xmlns:pub="http://schemas.microsoft.com/windows/pub/2005/07">
   <soap:Header>
     <wsa:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</wsa:To>
     <wsa:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</wsa:Action>

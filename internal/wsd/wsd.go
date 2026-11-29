@@ -88,6 +88,8 @@ type Options struct {
 	// 显式指定主要用于多实例场景：同一台机器上跑多个实例时，
 	// 派生值会撞（同名字），需要各自钉一个。
 	UUID string
+	// Workgroup 是用于 <pub:Computer> 的工作组名；空值按 WORKGROUP 处理。
+	Workgroup string
 	// MetadataPort 是 WS-Transfer Get 的 HTTP 端口。
 	// 0 表示 DefaultMetadataPort；负数表示不启用元数据端点
 	// （只应答 Probe/Resolve，Windows 仍能列出主机，只是点开取不到详情）。
@@ -140,6 +142,10 @@ func New(o Options) (*Responder, error) {
 	if uuid == "" {
 		uuid = DeriveUUID(o.Name)
 	}
+	workgroup := strings.TrimSpace(o.Workgroup)
+	if workgroup == "" {
+		workgroup = "WORKGROUP"
+	}
 	metaPort := o.MetadataPort
 	if metaPort == 0 {
 		metaPort = DefaultMetadataPort
@@ -154,6 +160,8 @@ func New(o Options) (*Responder, error) {
 			UUID:            uuid,
 			MetadataVersion: metadataVersion,
 			FriendlyName:    friendlyName(o.Name),
+			ComputerName:    o.Name,
+			Workgroup:       workgroup,
 		},
 	}, nil
 }
