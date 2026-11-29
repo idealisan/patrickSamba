@@ -360,8 +360,15 @@
 ### 12.4 追加的工作建议（并入 §9）
 
 - **第一批（P0，已完成）**：补 CHANGELOG v0.7.4；订正 §8.1 / §9 第一批的「尚未实跑」记录；把 §12.2 / §12.3 纳入盘点。
-- **第二批（P1）**：先修 §12.3 的 pending 保留 / PDU 边界读 / PIPE_BUSY 背压（直接影响点开共享稳定性），
-  再修 §12.2 的 alter_context PTYPE / context_id 透传 / association 状态 / 认证。每修一条配一个能先红后绿的回归用例。
-- **第三批（P2）**：§12.2 的分片与端序、§12.3 的空输入 transceive / BufferTooSmall 顺序 / PIPE_EMPTY / CREATE 名字归一化。
-- 所有 P1/P2 代码改动完成后需重新部署电视盒子，并请 Windows 真机再点开一次确认无回归；
-  仅本地单测通过不足以判定真机兼容。
+- **第二批（P1，已完成）**：§12.3 的 pending 保留 / PDU 边界读 / PIPE_BUSY 背压（提交 `1ff923a`）；
+  §12.2 的 alter_context PTYPE / context_id 透传 / DREP 端序 / association 状态（提交 `43ecb7c`）；
+  bind 认证阶段 A fail-closed（提交 `c2430f0`）。每条均配先红后绿的回归用例。
+- **第三批（P2，已完成）**：§12.2 的响应分片、`MarshalBind` 测试辅助；§12.3 的空输入 transceive /
+  BufferTooSmall 预检顺序 / PIPE_EMPTY / CREATE 名字归一化（提交 `c2430f0`）。
+- **真机复验**：v0.7.6 已部署电视盒子并配置 systemd 开机自启；Windows 真机确认设备自动出现在
+  网络列表、点开可见共享文件内容。查明"刷不出来"是盒子重启后无自启的运维问题，非代码回归。
+- **仍然未做**（不属于上述批次）：
+  - bind 认证阶段 B（CHALLENGE / AUTH3 / sec_trailer），需真机 NTLM bind 验证，独立工程；
+  - `query_info_fs_capture_test.go` 的 fixture 补齐 + `t.Skip` 改 `t.Fatal`（缺真实抓包数据）；
+  - `TestSyncPersistsData` 假阳性判据（需 mock fsync 判据，收益低）；
+  - Time Machine 端到端真机证据（A 档仍为 0）、macOS native 打洞 / 创建时间真机验证。

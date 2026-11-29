@@ -5,6 +5,49 @@
 
 ---
 
+## v0.7.6（2026-11-29，正式版）
+
+> 本版把 v0.7.5 之后审查出的协议健壮性欠账一次补齐，并根治了"盒子重启后服务丢失"
+> 的运维问题。Windows 真机已复验：设备自动出现在网络列表、点开可见共享文件内容。
+
+### 一、DCERPC / 管道健壮性（v0.7.5 的两笔 P1 + 本版补完）
+
+- **context_id 透传**：response / fault 回显请求的 presentation context，不再硬编码 0。
+- **alter_context**：body 按 bind 同形解析，应答 PTYPE 改为 15（alter_context_resp），
+  bind 重建 / alter_context 追加 association 表，请求按 context 校验并回 context_mismatch。
+- **DREP 端序**：公共头的 frag_length / auth_length / call_id 按 packed_drep 读，不再硬编码小端。
+- **管道**：响应全量交回不丢尾、READ 按 PDU 边界切、busy 回 `STATUS_PIPE_BUSY`、
+  空输入 transceive 续取、BufferTooSmall 在消费前预检、空管道读回 `STATUS_PIPE_EMPTY`、
+  CREATE 支持 `\PIPE\srvsvc` 完整名。
+- **响应分片**：大 stub 按协商的 maxFrag 切多片，首/末片 PFC 标志与 alloc_hint 合规。
+- **bind 认证 fail-closed**：带 verifier 的 bind 明确回 bind_nak(8)，不再静默接受让客户端空等。
+  完整 CHALLENGE/AUTH3（阶段 B）仍未实现。
+
+### 二、运维根治：开机自启
+
+之前服务一直用手动 nohup 启动，电视盒子重启后进程与 445/3702/5353 监听全丢失，
+表现为 Windows 网络列表"刷不出来"。已配置 systemd 单元 `patrickSamba.service`
+（enabled + active，Restart=on-failure）。`setcap` 在 systemd 沙箱下失败，改为
+依赖二进制文件上已有的 capability（ExecStartPre 已去掉）。
+
+### 三、门禁补强
+
+`scripts/build-release.sh` 在 linux/arm 发布前增加 `GOARM=7 go vet` 交叉静态检查，
+堵住"32 位专用代码的类型错误一路绿着发布"；据此修了两处测试里的 32 位整数溢出。
+
+---
+
+## v0.7.5（2026-11-29，正式版）
+
+> 纯健壮性修复，把 v0.7.4 真机验收后审查发现的底层欠账先修一批。
+
+- DCERPC：context_id 透传、alter_context 正确应答、按 DREP 解析公共头、维护 association 状态。
+- SMB 管道：响应不再丢尾、READ 按 PDU 边界切、busy 时回 `STATUS_PIPE_BUSY`、
+  空输入 transceive 续取、BufferTooSmall 消费前预检。
+- 两批提交均配了先红后绿的回归用例；全量测试、CI、门禁全绿。
+
+---
+
 ## v0.7.4（2026-11-29，正式版）
 
 > 本版只修 bug，不新增能力。两处都是**首次 Windows 真机端到端验收**才暴露出来的
