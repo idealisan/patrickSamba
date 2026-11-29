@@ -168,9 +168,9 @@ func handleRead(ctx *Context) error {
 func readPipe(ctx *Context, open *Open, req *wire.ReadRequest) error {
 	data := open.PipeRead(int(req.Length))
 	if len(data) == 0 {
-		// 管道里没有待读数据。客户端不该走到这里（它总是先 WRITE），
-		// 回 END_OF_FILE 让它不要死等。
-		return status.EndOfFile
+		// 真实命名管道瞬时空读回 PIPE_EMPTY，客户端据此重试；
+		// END_OF_FILE 会被当成管道已关闭。
+		return status.PipeEmpty
 	}
 
 	resp := &wire.ReadResponse{

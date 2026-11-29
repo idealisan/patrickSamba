@@ -274,6 +274,79 @@ func TestParsePDUHonoursDrep(t *testing.T) {
 	}
 }
 
+// TestResponseFragmentsRespectMaxFrag：大 stub 必须切成多片，PFC 标志、call_id、
+// context_id、alloc_hint 都正确，拼回的 stub 与原始一致。
+func TestResponseFragmentsRespectMaxFrag(t *testing.T) {
+	stub := make([]byte, 9000)
+	for i := range stub {
+		stub[i] = byte(i)
+	}
+	frags := MarshalResponseFragments(0x42, 5, 4280, stub)
+	if len(frags) < 2 {
+		t.Fatalf("9000 字节 stub 只产生 %d 片，应至少 2 片", len(frags))
+	}
+	var joined []byte
+	for i, f := range frags {
+		if len(f) > 4280 {
+			t.Errorf("片 %d 长度 %d 超出 maxFrag 4280", i, len(f))
+		}
+		pdu, err := ParsePDU(f)
+		if err != nil {
+			t.Fatalf("片 %d ParsePDU: %v", i, err)
+		}
+		if pdu.PType != PTYPEResponse || pdu.CallID != 0x42 || pdu.ContextID != 5 {
+			t.Errorf("片 %d 头部错误: %+v", i, pdu.Header)
+		}
+		wantFirst := i == 0
+		wantLast := i == len(frags)-1
+		if (pdu.PFCFlags&PFCFirstFrag != 0) != wantFirst ||
+			(pdu.PFCFlags&PFCLastFrag != 0) != wantLast {
+			t.Errorf("片 %d PFCFlags=%#x, want first=%v last=%v", i, pdu.PFCFlags, wantFirst, wantLast)
+		}
+		joined = append(joined, pdu.Stub...)
+	}
+	if len(joined) != len(stub) {
+		t.Fatalf("重组 stub 长度 = %d, want %d", len(joined), len(stub))
+	}
+	for i := range stub {
+		if joined[i] != stub[i] {
+			t.Fatalf("重组 stub 第 %d 字节不符", i)
+		}
+	}
+}
+
+func TestResponseFragmentsTinyMaxFragFallback(t *testing.T) {
+	frags := MarshalResponseFragments(1, 0, 16, make([]byte, 100))
+	if len(frags) != 1 {
+		t.Fatalf("tiny maxFrag 应回落到单片段，得到 %d 片", len(frags))
+	}
+}
+
+// TestParseBindAuthVerifier：尾部 sec_trailer + token 必须被解析出来，
+// 而不是被当成普通 body 字节。
+func TestParseBindAuthVerifier(t *testing.T) {
+	b := append([]byte(nil), smbclientBind...)
+	// 追加 8 字节 sec_trailer + 4 字节 token，并修正 auth_length / frag_length。
+	b = append(b, 0x0a, 0x02, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00) // NTLMSSP, level=2, ctx=1
+	b = append(b, 0xde, 0xad, 0xbe, 0xef)
+	le.PutUint16(b[10:12], 4)
+	le.PutUint16(b[8:10], uint16(len(b)))
+	pdu, err := ParsePDU(b)
+	if err != nil {
+		t.Fatalf("ParsePDU: %v", err)
+	}
+	if pdu.Auth == nil {
+		t.Fatal("Auth 未解析")
+	}
+	if pdu.Auth.Trailer.AuthType != 0x0a || pdu.Auth.Trailer.AuthLevel != 2 ||
+		pdu.Auth.Trailer.AuthContextID != 1 {
+		t.Errorf("Trailer = %+v", pdu.Auth.Trailer)
+	}
+	if len(pdu.Auth.Value) != 4 || le.Uint32(pdu.Auth.Value) != 0xefbeadde {
+		t.Errorf("Value = %x", pdu.Auth.Value)
+	}
+}
+
 func TestRejectInvalidDrep(t *testing.T) {
 	b := append([]byte(nil), smbclientBind...)
 	b[4] = 0x20

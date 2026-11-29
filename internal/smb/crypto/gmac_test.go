@@ -71,7 +71,7 @@ func gmacTestMessage(msgID uint64, flags uint32, cmd uint16) []byte {
 //	        + 第 9 字节 bit0=服务端发出(SMB2_FLAGS_SERVER_TO_REDIR)、bit1=SMB2 CANCEL
 //	        + 其余 3 字节为 0
 func TestGMACNonceConstruction(t *testing.T) {
-	const testMsgID = 0x0102030405060708
+	const testMsgID uint64 = 0x0102030405060708
 
 	t.Run("客户端请求", func(t *testing.T) {
 		msg := gmacTestMessage(testMsgID, 0, 0x0006) // 无 S2R，非 CANCEL

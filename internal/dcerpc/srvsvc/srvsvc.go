@@ -116,6 +116,12 @@ func (h *Handler) Handle(input []byte) ([]byte, error) {
 }
 
 func (h *Handler) handleBind(pdu *dcerpc.PDU, altering bool) []byte {
+	// 本端没有 DCERPC SSP：带认证 verifier 的 bind 不能假装成功，否则
+	// 客户端会一直等 CHALLENGE。明确回 bind_nak(authentication_type_not_recognized)。
+	// 当前 Windows 与 smbclient 的 Bind 均无 verifier，不受影响。
+	if pdu.Auth != nil && !altering {
+		return dcerpc.MarshalBindNak(pdu.CallID, 8) // authentication type not recognized
+	}
 	if len(pdu.ContextElems) == 0 {
 		if altering {
 			// alter_context 没有 nak PDU（C706 §12.6.4），畸形请求回 fault。
@@ -172,6 +178,17 @@ func (h *Handler) handleBind(pdu *dcerpc.PDU, altering bool) []byte {
 	return dcerpc.MarshalBindAck(pdu.CallID, secAddr, results, pdu.MaxRecvFrag, pdu.AssocGroupID)
 }
 
+// response 用 bind 时协商出的 maxFrag 把 stub 切成合规分片，再拼成字节流
+// 交回管道层。分片本身由 MarshalResponseFragments 处理 PFC 标志与 alloc_hint。
+func (h *Handler) response(callID uint32, contextID uint16, stub []byte) []byte {
+	frags := dcerpc.MarshalResponseFragments(callID, contextID, h.maxFrag, stub)
+	var out []byte
+	for _, f := range frags {
+		out = append(out, f...)
+	}
+	return out
+}
+
 func (h *Handler) handleRequest(pdu *dcerpc.PDU) ([]byte, error) {
 	h.log().Debug("srvsvc: 收到 DCERPC 请求", "opnum", pdu.Opnum,
 		"call_id", pdu.CallID, "context", pdu.ContextID)
@@ -212,7 +229,7 @@ func (h *Handler) netShareEnumAll(pdu *dcerpc.PDU) ([]byte, error) {
 		// 不支持的 level：返回 WERR_NOT_SUPPORTED，容器指针置空。
 		// Finder/资源管理器若用 level 2 枚举，就会在这里被拒 —— 真机排查靠这条日志。
 		h.log().Warn("srvsvc: NetrShareEnum level 不支持", "level", req.Level)
-		return marshalEnumAllResp(pdu.CallID, pdu.ContextID, req.Level, req.HasResume, nil, werrNotSupported), nil
+		return marshalEnumAllResp(h, pdu.CallID, pdu.ContextID, req.Level, req.HasResume, nil, werrNotSupported), nil
 	}
 	all := h.Lister.Shares()
 	entries := make([]dcerpc.ShareEntry, 0, len(all))
@@ -226,7 +243,7 @@ func (h *Handler) netShareEnumAll(pdu *dcerpc.PDU) ([]byte, error) {
 	}
 	h.log().Debug("srvsvc: NetrShareEnum 响应", "level", req.Level,
 		"entries", len(entries), "shares", shareNames(entries), "werr", werrOK)
-	return marshalEnumAllResp(pdu.CallID, pdu.ContextID, req.Level, req.HasResume, entries, werrOK), nil
+	return marshalEnumAllResp(h, pdu.CallID, pdu.ContextID, req.Level, req.HasResume, entries, werrOK), nil
 }
 
 func shareNames(entries []dcerpc.ShareEntry) []string {
@@ -289,7 +306,7 @@ func decodeEnumAllReq(stub []byte) (enumAllReq, error) {
 //	TotalEntries : u32     （[out] 顶层指针是 ref，**不带 referent id**）
 //	ResumeHandle : unique 指针 → u32（客户端传了才回）
 //	返回值 WERROR : u32
-func marshalEnumAllResp(callID uint32, contextID uint16, level uint32, hasResume bool,
+func marshalEnumAllResp(h *Handler, callID uint32, contextID uint16, level uint32, hasResume bool,
 	entries []dcerpc.ShareEntry, werr uint32) []byte {
 
 	e := dcerpc.NewNdrEnc(binary.LittleEndian)
@@ -326,7 +343,7 @@ func marshalEnumAllResp(callID uint32, contextID uint16, level uint32, hasResume
 		e.Ptr(nil)
 	}
 	e.U32(werr) // NET_API_STATUS
-	return dcerpc.MarshalResponse(callID, contextID, e.Bytes())
+	return h.response(callID, contextID, e.Bytes())
 }
 
 // ---- NetrShareGetInfo（opnum 16） ----
@@ -337,7 +354,7 @@ func (h *Handler) netShareGetInfo(pdu *dcerpc.PDU) ([]byte, error) {
 		return dcerpc.MarshalFault(pdu.CallID, pdu.ContextID, dcerpc.NCAStatusProtocolError), nil
 	}
 	if req.Level != 0 && req.Level != 1 {
-		return marshalGetInfoResp(pdu.CallID, pdu.ContextID, req.Level, nil, werrNotSupported), nil
+		return marshalGetInfoResp(h, pdu.CallID, pdu.ContextID, req.Level, nil, werrNotSupported), nil
 	}
 	var found *dcerpc.ShareEntry
 	for i := range h.Lister.Shares() {
@@ -353,9 +370,9 @@ func (h *Handler) netShareGetInfo(pdu *dcerpc.PDU) ([]byte, error) {
 		}
 	}
 	if found == nil {
-		return marshalGetInfoResp(pdu.CallID, pdu.ContextID, req.Level, nil, nerrNetNameNotFound), nil
+		return marshalGetInfoResp(h, pdu.CallID, pdu.ContextID, req.Level, nil, nerrNetNameNotFound), nil
 	}
-	return marshalGetInfoResp(pdu.CallID, pdu.ContextID, req.Level, found, werrOK), nil
+	return marshalGetInfoResp(h, pdu.CallID, pdu.ContextID, req.Level, found, werrOK), nil
 }
 
 type getInfoReq struct {
@@ -382,7 +399,7 @@ func decodeGetInfoReq(stub []byte) (getInfoReq, error) {
 //
 // [out, switch_is(Level), ref] LPSHARE_INFO InfoStruct → 线格式是
 // switch 值(u32) + 分支的 unique 指针 → SHARE_INFO_x；最后是返回值 WERROR。
-func marshalGetInfoResp(callID uint32, contextID uint16, level uint32, entry *dcerpc.ShareEntry, werr uint32) []byte {
+func marshalGetInfoResp(h *Handler, callID uint32, contextID uint16, level uint32, entry *dcerpc.ShareEntry, werr uint32) []byte {
 	e := dcerpc.NewNdrEnc(binary.LittleEndian)
 	e.U32(level) // 联合 switch 值
 	if entry != nil {
@@ -400,7 +417,7 @@ func marshalGetInfoResp(callID uint32, contextID uint16, level uint32, entry *dc
 		e.Ptr(nil) // 共享不存在或 level 不支持
 	}
 	e.U32(werr)
-	return dcerpc.MarshalResponse(callID, contextID, e.Bytes())
+	return h.response(callID, contextID, e.Bytes())
 }
 
 // ---- NetrServerGetInfo（opnum 21） ----
@@ -411,7 +428,7 @@ func (h *Handler) netServerGetInfo(pdu *dcerpc.PDU) ([]byte, error) {
 		return dcerpc.MarshalFault(pdu.CallID, pdu.ContextID, dcerpc.NCAStatusProtocolError), nil
 	}
 	if req.Level != 101 {
-		return marshalServerGetInfoResp(pdu.CallID, pdu.ContextID, req.Level, nil, werrNotSupported), nil
+		return marshalServerGetInfoResp(h, pdu.CallID, pdu.ContextID, req.Level, nil, werrNotSupported), nil
 	}
 	info := &serverInfo{
 		PlatformID:   500, // PLATFORM_ID_NT
@@ -421,7 +438,7 @@ func (h *Handler) netServerGetInfo(pdu *dcerpc.PDU) ([]byte, error) {
 		Type:         0x00800002, // SV_TYPE_NT | SV_TYPE_SERVER
 		Comment:      h.ServerComment,
 	}
-	return marshalServerGetInfoResp(pdu.CallID, pdu.ContextID, 101, info, werrOK), nil
+	return marshalServerGetInfoResp(h, pdu.CallID, pdu.ContextID, 101, info, werrOK), nil
 }
 
 type serverInfo struct {
@@ -454,7 +471,7 @@ func decodeServerGetInfoReq(stub []byte) (serverGetInfoReq, error) {
 // marshalServerGetInfoResp 构造 NetrServerGetInfo 响应 stub
 // （MS-SRVS §3.1.4.17，SERVER_INFO_101 见 §2.2.4.44）。
 // 与 NetrShareGetInfo 同形：switch 值 + 分支指针 + WERROR。
-func marshalServerGetInfoResp(callID uint32, contextID uint16, level uint32, info *serverInfo, werr uint32) []byte {
+func marshalServerGetInfoResp(h *Handler, callID uint32, contextID uint16, level uint32, info *serverInfo, werr uint32) []byte {
 	e := dcerpc.NewNdrEnc(binary.LittleEndian)
 	e.U32(level)
 	if info != nil && level == 101 {
@@ -472,7 +489,7 @@ func marshalServerGetInfoResp(callID uint32, contextID uint16, level uint32, inf
 		e.Ptr(nil)
 	}
 	e.U32(werr)
-	return dcerpc.MarshalResponse(callID, contextID, e.Bytes())
+	return h.response(callID, contextID, e.Bytes())
 }
 
 // equalFold 是 ASCII 不区分大小写的相等比较（共享名均为 ASCII）。

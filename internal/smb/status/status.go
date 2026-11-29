@@ -59,6 +59,7 @@ const (
 	AccessDenied                     Status = 0xC0000022 // STATUS_ACCESS_DENIED
 	BufferTooSmall                   Status = 0xC0000023 // STATUS_BUFFER_TOO_SMALL
 	PipeBusy                         Status = 0xC00000AE // STATUS_PIPE_BUSY（上一条响应未读完）
+	PipeEmpty                        Status = 0xC00000D9 // STATUS_PIPE_EMPTY（瞬时空读，客户端应重试）
 	ObjectTypeMismatch               Status = 0xC0000024 // STATUS_OBJECT_TYPE_MISMATCH
 	ObjectNameInvalid                Status = 0xC0000033 // STATUS_OBJECT_NAME_INVALID
 	ObjectNameNotFound               Status = 0xC0000034 // STATUS_OBJECT_NAME_NOT_FOUND
@@ -149,6 +150,7 @@ var names = map[Status]string{
 	AccessDenied:           "STATUS_ACCESS_DENIED",
 	BufferTooSmall:         "STATUS_BUFFER_TOO_SMALL",
 	PipeBusy:               "STATUS_PIPE_BUSY",
+	PipeEmpty:              "STATUS_PIPE_EMPTY",
 	ObjectTypeMismatch:     "STATUS_OBJECT_TYPE_MISMATCH",
 	ObjectNameInvalid:      "STATUS_OBJECT_NAME_INVALID",
 	ObjectNameNotFound:     "STATUS_OBJECT_NAME_NOT_FOUND",

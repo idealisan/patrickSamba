@@ -142,7 +142,7 @@ func TestApplyQuotaEmptyShareOnBusyHost(t *testing.T) {
 	l.applyQuota(info)
 
 	if got := info.AvailBlocks * bs; got != quota {
-		t.Errorf("空共享应上报整个配额可用: got %d bytes, want %d", got, quota)
+		t.Errorf("空共享应上报整个配额可用: got %d bytes, want %d", uint64(got), uint64(quota))
 	}
 	if info.AvailBlocks == 0 {
 		t.Error("回归: 空共享在高占用宿主卷上被报成 0 可用，Time Machine 会拒绝备份")
@@ -171,7 +171,7 @@ func TestApplyQuotaOverfilledShare(t *testing.T) {
 		t.Errorf("超配额的共享必须报 0 可用: free=%d avail=%d", info.FreeBlocks, info.AvailBlocks)
 	}
 	if got := info.TotalBlocks * bs; got != quota {
-		t.Errorf("总容量应为配额 %d，得到 %d", quota, got)
+		t.Errorf("总容量应为配额 %d，得到 %d", uint64(quota), uint64(got))
 	}
 }
 
@@ -263,7 +263,7 @@ func TestStatFSQuotaWiring(t *testing.T) {
 			capped.TotalBlocks, unlimited.TotalBlocks)
 	}
 	if got := capped.TotalBlocks * uint64(capped.BlockSize); got > quota {
-		t.Errorf("上报容量 %d 字节超过配额 %d", got, quota)
+		t.Errorf("上报容量 %d 字节超过配额 %d", uint64(got), uint64(quota))
 	}
 	if capped.AvailBlocks > capped.FreeBlocks || capped.FreeBlocks > capped.TotalBlocks {
 		t.Errorf("容量字段倒挂: total=%d free=%d avail=%d",

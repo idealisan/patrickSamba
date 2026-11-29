@@ -146,6 +146,11 @@ func ioctlPipeTransceive(ctx *Context, req *wire.IoctlRequest) error {
 	if maxOut > int(ctx.Conn.MaxTransactSize) {
 		maxOut = int(ctx.Conn.MaxTransactSize)
 	}
+	// 预检必须在 PipeTransact 之前：否则先产生响应再回 BufferTooSmall，
+	// 客户端拿更大缓冲重试时会撞上刚设的 pipeBusy，永远取不到那条响应。
+	if maxOut < dcerpcHeaderSize {
+		return status.BufferTooSmall
+	}
 
 	busy := open.pipeBusy()
 	if len(req.Input) == 0 {
@@ -165,11 +170,6 @@ func ioctlPipeTransceive(ctx *Context, req *wire.IoctlRequest) error {
 		}
 	}
 
-	// 预检必须发生在 PipeRead 消费之前：一旦消费了 pipeOut 再回
-	// BufferTooSmall，客户端拿更大缓冲重试也只剩空响应。
-	if maxOut < dcerpcHeaderSize {
-		return status.BufferTooSmall
-	}
 	data := open.PipeRead(maxOut)
 	if err := appendIoctlResponse(ctx, req, data); err != nil {
 		return err

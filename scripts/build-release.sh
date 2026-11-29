@@ -184,6 +184,13 @@ for target in $PLATFORMS; do
     info "构建 $os/$arch"
     goarm=
     [ "$target" = "linux/arm" ] && goarm="GOARM=7"
+    # armv7 不进 CI vet 矩阵（没有免费 arm runner），但发布前用交叉 vet
+    # 静态检查一次，堵住「32 位专用代码的类型错误一路绿着发布」。
+    if [ "$target" = "linux/arm" ]; then
+        info "交叉 vet linux/arm (GOARM=7)"
+        env GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 \
+            go vet -tags integration,smoke,metabolt,qadefect ./...
+    fi
     env GOOS=$os GOARCH=$arch $goarm CGO_ENABLED=0 \
         go build -trimpath -ldflags "$ldflags" -o "$stage/$BIN$exe" "$PKG"
 

@@ -117,6 +117,26 @@ type PDU struct {
 
 	// fault
 	Status uint32 // NCA 状态码
+
+	// Auth 是 PDU 尾部的 sec_trailer + verifier（C706 §12.6.4.1）。
+	// 当前服务端没有 DCERPC SSP，带认证的 bind 会被 handleBind 明确拒绝，
+	// 不再静默接受后让客户端一直等 CHALLENGE。
+	Auth *AuthVerifier
+}
+
+// SecTrailer 是 PDU 尾部 8 字节认证尾（auth_type/level/pad/reserved/context_id）。
+type SecTrailer struct {
+	AuthType      uint8
+	AuthLevel     uint8
+	AuthPadLength uint8
+	AuthReserved  uint8
+	AuthContextID uint32
+}
+
+// AuthVerifier 是解析出的认证信息：trailer + verifier token。
+type AuthVerifier struct {
+	Trailer SecTrailer
+	Value   []byte
 }
 
 // ContextElem 是 bind 的 p_context_elem 项（C706 §12.6.3.2）。
@@ -339,7 +359,39 @@ func ParsePDU(b []byte) (*PDU, error) {
 	default:
 		return nil, fmt.Errorf("dcerpc: 未知 PTYPE=%d", h.PType)
 	}
+	if h.AuthLength > 0 {
+		auth, err := parseAuthVerifier(b, h.AuthLength, order)
+		if err != nil {
+			return nil, err
+		}
+		pdu.Auth = auth
+	}
 	return pdu, nil
+}
+
+// parseAuthVerifier 从 PDU 尾部解析 sec_trailer + verifier token。
+// auth_length 是 verifier token 的长度，不含 8 字节 sec_trailer 本身。
+func parseAuthVerifier(b []byte, authLength uint16, order binary.ByteOrder) (*AuthVerifier, error) {
+	const trailerSize = 8
+	total := int(authLength) + trailerSize
+	if total < trailerSize || total > len(b) {
+		return nil, fmt.Errorf("dcerpc: auth_length=%d 超出报文长度 %d", authLength, len(b))
+	}
+	start := len(b) - total
+	if start < headerSize {
+		return nil, fmt.Errorf("dcerpc: sec_trailer 覆盖了公共头")
+	}
+	t := b[start : start+trailerSize]
+	return &AuthVerifier{
+		Trailer: SecTrailer{
+			AuthType:      t[0],
+			AuthLevel:     t[1],
+			AuthPadLength: t[2],
+			AuthReserved:  t[3],
+			AuthContextID: order.Uint32(t[4:8]),
+		},
+		Value: append([]byte(nil), b[start+trailerSize:]...),
+	}, nil
 }
 
 // parseBind 解析 PTYPEBind 的 body（C706 §12.6.3.2 / MS-RPCE §2.2.2.5）。
@@ -574,6 +626,52 @@ func MarshalResponse(callID uint32, contextID uint16, stub []byte) []byte {
 	binary.LittleEndian.PutUint16(out[8:10], h.FragLength)
 	binary.LittleEndian.PutUint32(out[12:16], callID)
 	out = append(out, body...)
+	return out
+}
+
+// MarshalResponseFragments 把一个大 stub 切成不超过 maxFrag 的多个 response PDU。
+// C706 §12.6.4.9：第一片 PFC_FIRST_FRAG、最后一片 PFC_LAST_FRAG，
+// alloc_hint 为「本片及后续剩余字节数」。同一 call_id / context_id 贯穿所有片，
+// 由传输层（命名管道）按 frag_length 逐片交付。
+func MarshalResponseFragments(callID uint32, contextID uint16, maxFrag uint16, stub []byte) [][]byte {
+	// response body 固定开销：alloc_hint(4) + context_id(2) + cancel(1) + reserved(1)。
+	budget := int(maxFrag) - headerSize - 8
+	if budget < 8 {
+		budget = 4280 - headerSize - 8
+	}
+	budget -= budget % 8 // 保持 8 字节对齐
+	if budget < 8 {
+		budget = 8
+	}
+
+	var out [][]byte
+	for sent, first := 0, true; first || sent < len(stub); first = false {
+		n := len(stub) - sent
+		if n > budget {
+			n = budget
+		}
+		h := NewHeader(PTYPEResponse, callID)
+		h.PFCFlags = 0
+		if first {
+			h.PFCFlags |= PFCFirstFrag
+		}
+		if sent+n >= len(stub) {
+			h.PFCFlags |= PFCLastFrag
+		}
+		body := make([]byte, 0, 8+n)
+		body = append(body, le32(uint32(len(stub)-sent))...)
+		body = append(body, le16(contextID)...)
+		body = append(body, 0, 0)
+		body = append(body, stub[sent:sent+n]...)
+
+		h.FragLength = uint16(headerSize + len(body))
+		frag := make([]byte, headerSize, headerSize+len(body))
+		putHeader(frag, h)
+		binary.LittleEndian.PutUint16(frag[8:10], h.FragLength)
+		binary.LittleEndian.PutUint32(frag[12:16], callID)
+		out = append(out, append(frag, body...))
+		sent += n
+	}
 	return out
 }
 

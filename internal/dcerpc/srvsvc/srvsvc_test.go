@@ -398,6 +398,32 @@ func TestPipeReadAll(t *testing.T) {
 	}
 }
 
+// TestAuthenticatedBindFailsClosed：没有 SSP 时带 verifier 的 bind 必须明确拒绝，
+// 不能静默接受让客户端一直等 CHALLENGE。
+func TestAuthenticatedBindFailsClosed(t *testing.T) {
+	h := NewHandler(fakeLister{sampleShares()})
+	b := bindPDU(130)
+	b = append(b, 0x0a, 0x02, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00) // sec_trailer
+	b = append(b, 0xde, 0xad, 0xbe, 0xef)                         // 4 字节 verifier token
+	le := binary.LittleEndian
+	le.PutUint16(b[10:12], 4)
+	le.PutUint16(b[8:10], uint16(len(b)))
+	resp, err := h.Handle(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pdu, err := dcerpc.ParsePDU(resp)
+	if err != nil {
+		t.Fatalf("ParsePDU: %v", err)
+	}
+	if pdu.PType != dcerpc.PTYPEBindNak {
+		t.Fatalf("PType = %d, want bind_nak(13)", pdu.PType)
+	}
+	if pdu.Status != 8 {
+		t.Errorf("reason = %d, want 8 (authentication type not recognized)", pdu.Status)
+	}
+}
+
 // TestRequestOnUnboundContextFaults：未 bind 的 context 必须回 context_mismatch，
 // 不能像以前那样照常处理再按 context 0 回包。
 func TestRequestOnUnboundContextFaults(t *testing.T) {

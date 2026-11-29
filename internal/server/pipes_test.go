@@ -65,11 +65,32 @@ func TestPipeAdapterDoesNotDropTail(t *testing.T) {
 	if len(got) <= 16 {
 		t.Fatalf("响应仅 %d 字节：尾部被丢弃（旧实现会等于 maxOut=16）", len(got))
 	}
-	pdu, err := dcerpc.ParsePDU(got)
-	if err != nil {
-		t.Fatalf("交回的字节不是完整 PDU: %v", err)
+	// 40 个共享的响应超过 4280，会切成多片；逐片解析确认每片都完整、
+	// 且最后一片带 LAST 标志（旧实现只回 maxOut=16 前缀，走不到这里）。
+	rest := got
+	seen := 0
+	for len(rest) > 0 {
+		if len(rest) < 16 {
+			t.Fatalf("残余 %d 字节不足公共头", len(rest))
+		}
+		fragLen := int(binary.LittleEndian.Uint16(rest[8:10]))
+		if fragLen < 16 || fragLen > len(rest) {
+			t.Fatalf("第 %d 片 frag_length=%d，剩余 %d 字节", seen, fragLen, len(rest))
+		}
+		pdu, err := dcerpc.ParsePDU(rest[:fragLen])
+		if err != nil {
+			t.Fatalf("第 %d 片解析失败: %v", seen, err)
+		}
+		if pdu.PType != dcerpc.PTYPEResponse {
+			t.Fatalf("第 %d 片 PType=%d, want response", seen, pdu.PType)
+		}
+		if pdu.PFCFlags&0x02 != 0 {
+			break
+		}
+		seen++
+		rest = rest[fragLen:]
 	}
-	if pdu.PType != dcerpc.PTYPEResponse {
-		t.Fatalf("PType = %d, want response", pdu.PType)
+	if seen == 0 {
+		t.Fatal("没有观察到分片，响应可能被截断")
 	}
 }

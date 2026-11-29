@@ -401,6 +401,18 @@ func (p oplockPlan) responseLevel() wire.OplockLevel {
 }
 
 // createPipe 在 IPC$ 上打开一个命名管道。
+// normalizePipeName 把客户端写出的管道名统一成小写、去首尾反斜杠，
+// 并剥掉可选的 `PIPE\` / `PIPE/` 前缀（MS-SMB2 §3.3.5.9；
+// Manticore smb_v20/server/pipe.go:133-136）。Windows 一般直接写 `\srvsvc`，
+// 但用完整名 `\PIPE\srvsvc` 的客户端以前会在本层直接 ObjectNameInvalid，
+// 根本走不到 server 层的兜底。
+func normalizePipeName(raw string) string {
+	name := strings.ToLower(strings.Trim(raw, `\/`))
+	name = strings.TrimPrefix(name, `pipe\`)
+	name = strings.TrimPrefix(name, "pipe/")
+	return name
+}
+
 func createPipe(ctx *Context, req *wire.CreateRequest) error {
 	opener := ctx.Conn.Settings.Pipes
 	if opener == nil {
@@ -409,8 +421,7 @@ func createPipe(ctx *Context, req *wire.CreateRequest) error {
 		return status.ObjectNameNotFound
 	}
 
-	// 管道名不含路径分隔符，且大小写不敏感。
-	name := strings.ToLower(strings.Trim(req.Name, `\`))
+	name := normalizePipeName(req.Name)
 	if name == "" || strings.ContainsAny(name, `\/`) {
 		return status.ObjectNameInvalid
 	}
