@@ -25,7 +25,8 @@ export CGO_ENABLED=0
 BIN=stupidsamba
 PKG=./cmd/stupidsamba
 DIST=dist
-PLATFORMS="linux/amd64 linux/arm64 darwin/arm64 windows/amd64"
+# linux/arm 是 32 位 ARM：显式 GOARM=7 才是 armv7，不写默认按 armv6 编。
+PLATFORMS="linux/amd64 linux/arm64 linux/arm darwin/amd64 darwin/arm64 windows/amd64"
 
 # 随二进制一起分发的文件。路径在压缩包内保持与仓库一致，
 # 这样 README 里写的 "configs/example.yaml" 拿到包里也是对的。
@@ -86,7 +87,7 @@ fi
 
 # ------------------------------------------------------------------ zip 打包器
 #
-# 生成一次，四个平台里只有 windows 用得上。
+# 生成一次，六个平台里只有 windows 用得上。
 
 tmpdir=$(mktemp -d)
 cleanup() { [ -n "$tmpdir" ] && rm -rf "$tmpdir"; }
@@ -181,7 +182,9 @@ for target in $PLATFORMS; do
     mkdir -p "$stage"
 
     info "构建 $os/$arch"
-    GOOS=$os GOARCH=$arch CGO_ENABLED=0 \
+    goarm=
+    [ "$target" = "linux/arm" ] && goarm="GOARM=7"
+    env GOOS=$os GOARCH=$arch $goarm CGO_ENABLED=0 \
         go build -trimpath -ldflags "$ldflags" -o "$stage/$BIN$exe" "$PKG"
 
     for f in $EXTRA_PRESENT; do

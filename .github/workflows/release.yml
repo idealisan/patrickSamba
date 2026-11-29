@@ -1,0 +1,44 @@
+# 二进制发布包（不含 Docker 镜像）。
+#
+# 刻意只用 workflow_dispatch 触发：tag push 会同时拉起 docker.yml / gates.yml /
+# ci.yml，而本阶段只发二进制包，不想连带跑镜像与门禁。
+# 版本号由输入指定；gh release create 会在当前 main 上创建对应 tag。
+
+name: Release (binaries)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '发布版本号（如 v0.7.3）'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  GO_VERSION: "1.25"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: 构建六个平台发布包（含逐产物自检）
+        env:
+          VERSION: ${{ inputs.version }}
+        run: sh scripts/build-release.sh
+
+      - name: 创建 Release 并上传产物
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh release view "$VERSION" >/dev/null 2>&1 \
+            || gh release create "$VERSION" --generate-notes --title "$VERSION"
+          gh release upload "$VERSION" dist/*.tar.gz dist/*.zip dist/SHA256SUMS --clobber
