@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"log/slog"
 	"sync"
 )
 
@@ -104,6 +105,7 @@ func (p *pipe) writeLocked(b []byte) (int, error) {
 		}
 		fl := int(order.Uint16(p.inBuf[8:10]))
 		if fl < headerSize || fl > len(p.inBuf) {
+			slog.Default().Debug("dcerpc: PDU 未收齐", "frag_length", fl, "buffered", len(p.inBuf))
 			break // 该 PDU 还没收齐，等下一次 Write
 		}
 		pdu := make([]byte, fl)

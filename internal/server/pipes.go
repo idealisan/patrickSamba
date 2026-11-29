@@ -2,7 +2,9 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 
 	"github.com/idealisan/patrickSamba/internal/auth"
@@ -75,6 +77,14 @@ type pipeAdapter struct {
 
 // Transact 实现 command.Pipe。
 func (a *pipeAdapter) Transact(in []byte, maxOut int) ([]byte, error) {
+	slog.Default().Debug("pipe Transact", "in_len", len(in), "max_out", maxOut)
+	if len(in) > 0 {
+		n := len(in)
+		if n > 64 {
+			n = 64
+		}
+		slog.Default().Debug("pipe Transact input", "bytes", fmt.Sprintf("%x", in[:n]))
+	}
 	if _, err := a.p.Write(in); err != nil {
 		return nil, err
 	}
