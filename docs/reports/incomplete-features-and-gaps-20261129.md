@@ -383,3 +383,75 @@
   `docs/tm-prereview-20260907.md` 里的静态风险链（durable 句柄重连、lease 确认后
   H 位丢失等），以及 `TestSyncPersistsData` 的假阳性判据。
 - **仍未做的 A 档**：macOS native 打洞 / 创建时间从未真机验证（只做了交叉编译）。
+
+---
+
+## 13. 最终状态快照（2026-11-29 收尾，项目暂告一段落）
+
+> 本节是**交付快照**：记录项目暂停时的已验证事实、部署状态与剩余项分类。
+> 用户明确决定「项目暂时到这一步」，未完成项按「需要真机 / 刻意取舍 / 待拍板」归档，
+> 不视为未修 bug。前文各节作为历史盘点保留，以本节为当前结论。
+
+### 13.1 用户真机验证结论（A 档）
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| Windows「网络」列表自动出现 `PATRICK-SAMBA` | ✅ 已验证 | v0.7.6 部署后用户确认；WSD 自供给（社区 `wsdd` 已停用） |
+| 点开设备可见共享文件内容 | ✅ 已验证 | srvsvc `NetrShareEnum` 返回 `public` / `IPC$`，用户能看到目录内容 |
+| Time Machine 备份上传 | ✅ 已验证（部分） | 用户报告能备份、文件确实上传；受宿主剩余空间限制只做部分备份 |
+| Time Machine 恢复 | ⏸ 未验证 | 用户判断风险不大，暂不排期 |
+| 盒子重启后服务可用性 | ✅ 已验证 | systemd `patrickSamba.service` enabled + active，开机自启 |
+
+### 13.2 部署与交付状态
+
+- 电视盒子运行 **v0.7.7**（CI 产物 armv7，sha256 与 GitHub Release 一致），
+  由 systemd 托管，`445 / 3702 / 5353 / 137 / 138` 正常监听；社区 `wsdd` 保持停用。
+- 发布版本链：**v0.7.4 → v0.7.5 → v0.7.6 → v0.7.7**（2026-11-29 同日发布，
+  六平台产物 + SHA256SUMS 齐全，逐产物自检通过）。
+- 门禁七关（gofmt / constraints / test-compile / race / static-link / portable /
+  gate-integrity）全绿；Extended Tests（CI）全绿；armv7 交叉 vet 全绿。
+- 工作树干净：除未入库的 `TMP/` 临时目录外无未提交改动；所有提交已 push 到 main。
+
+### 13.3 最终提交链
+
+| 提交 | 内容 |
+|---|---|
+| `b0391dc` | WSD 元数据 `wsdp` 命名空间（设备进入 Windows 网络列表） |
+| `9a964d3` | bind_ack 非零 assoc_group（点开共享不再报 RPC 协议错误） |
+| `43ecb7c` | DCERPC：context_id 透传 / alter_context / DREP / association |
+| `1ff923a` | 管道：响应不丢尾 / PDU 边界读 / PIPE_BUSY |
+| `c2430f0` | 响应分片 / bind 认证 fail-closed / PIPE_EMPTY / 名字归一化 / armv7 vet |
+| `5743751` | CHANGELOG v0.7.5/6 + 缺口清单状态同步 |
+| `99885b3` | TM 真机证据 + README 订正 |
+| `eac0ae8` | 复用 wire.IsTransform，移除重复魔数 |
+
+### 13.4 剩余项分类（暂停时归档，均非"不做就会坏"的 bug）
+
+**A. 需要真机 / 特定环境（用户决定先不管）**
+
+- bind 认证阶段 B（CHALLENGE / AUTH3 / sec_trailer）：独立工程，需带认证 Bind 的真实客户端；
+  现有 Windows / smbclient / Finder 均用无认证 Bind，当前功能不受影响。
+- Time Machine 恢复真机验证。
+- macOS native 打洞（F_PUNCHHOLE）/ 创建时间：代码已写，只做交叉编译，跑不到真机路径。
+
+**B. 验证设施缺口（收益低 / 缺数据）**
+
+- `query_info_fs_capture_test.go` 抓包 fixture 补齐 + `t.Skip` 改 `t.Fatal`（缺真实抓包）；
+- `TestSyncPersistsData` 假阳性判据（需 mock fsync，收益低）。
+
+**C. 刻意取舍（不是 bug，明确不修）**
+
+- §2 的 A3–A13：目录 lease、lock sequence 重放抑制、AAPL 三项、SUPERSEDE 严格语义、
+  类 F_SETLEASE、路径 TOCTOU 的 openat2 快路径、CHANGE_NOTIFY 带外改动；
+- §3 的 B1–B13 限制（guest 语义、quota 只上报、oplock 边界、`mount.cifs` 跑不通等）；
+- Windows 重解析点第二层代码已接线，仅待 windows runner 真跑确认。
+
+**D. 待用户拍板**
+
+- 许可证（README 仍写「内部测试阶段，尚未确定正式开源许可证」）。
+
+### 13.5 暂停结论
+
+项目在当前状态**可用且自洽**：Windows 网络发现 / 点开共享 / Time Machine 备份三条真机链路
+均已验证，CI 与门禁全绿，部署由 systemd 托管可自愈。剩余项全部属于「需要特定真机环境」、
+「刻意取舍」或「待拍板」，没有「不做就会出问题」的待修 bug。按用户决定，项目暂告一段落。
