@@ -25,15 +25,11 @@ var (
 	errSMB1Refused  = errors.New("smb: 拒绝 SMB1 请求")
 )
 
-// transformProtocolID 是 SMB2 TRANSFORM_HEADER 的魔数 0xFD 'S' 'M' 'B'
-// （MS-SMB2 §2.2.41）。加密消息以它开头。
-//
-// TODO(wire): 等 wire 包实现 TRANSFORM_HEADER 后改用 wire.IsTransform。
-var transformProtocolID = [4]byte{0xFD, 'S', 'M', 'B'}
-
+// isTransform 报告 b 是否为 SMB2 加密报文（以 TRANSFORM_HEADER 魔数开头）。
+// wire 包已提供 IsTransform（header.go:192），这里直接复用，不再在 server 层
+// 自己维护一份魔数副本。
 func isTransform(b []byte) bool {
-	return len(b) >= 4 && b[0] == transformProtocolID[0] && b[1] == transformProtocolID[1] &&
-		b[2] == transformProtocolID[2] && b[3] == transformProtocolID[3]
+	return wire.IsTransform(b)
 }
 
 // Connection 是一条客户端连接：传输层 + SMB2 协议状态 + 读循环。
