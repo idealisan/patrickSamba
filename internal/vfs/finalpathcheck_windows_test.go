@@ -101,10 +101,11 @@ func TestRenameByHandleIgnoresPathSwap(t *testing.T) {
 	}
 	makeJunction(t, victim, t.TempDir())
 
-	if err := renameByHandleFn(src, dir, "dst.txt", false); err != nil {
+	dst := filepath.Join(root, "dst.txt")
+	if err := renameByHandleFn(src, dir, dst, false); err != nil {
 		t.Fatalf("renameByHandle: %v", err)
 	}
-	got, err := os.ReadFile(filepath.Join(root, "dst.txt"))
+	got, err := os.ReadFile(dst)
 	if err != nil || string(got) != "A" {
 		t.Fatalf("改名应作用于句柄身份，读到 %q, %v；期望 \"A\"", got, err)
 	}

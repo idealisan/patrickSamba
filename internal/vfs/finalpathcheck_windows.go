@@ -88,15 +88,24 @@ type fileRenameInfo struct {
 	FileName        [1]uint16
 }
 
-// renameByHandle 在已校验的源句柄与父目录句柄上原子改名。
+// renameByHandle 在已校验的源句柄上原子改名。
 //
-// FileName 带结尾 NUL，FileNameLength 按**字节数**填（含 NUL）。
-// 这是 SetFileInformationByHandle(FileRenameInfo) 的常见写法，由 Windows CI
-// 的 TestRenameByHandleIgnoresPathSwap 真跑固定；若 runner 上报
-// invalid parameter，先调整这两个字段而不是删掉用例。
-func renameByHandle(src, dstDir *os.File, name string, replace bool) error {
-	nameU16, err := windows.UTF16FromString(name) // 含结尾 NUL
-	if err != nil || len(nameU16) == 0 {
+// 实测：Win32 的 SetFileInformationByHandle(FileRenameInfo) 对**非 NULL 的
+// RootDirectory 一律回 ERROR_INVALID_PARAMETER(87)**，所以这里固定用 NULL +
+// 完整目标路径（FileNameLength 为字节数、不带结尾 NUL）。
+// dstDir 参数仍由调用方打开并做第二层校验，确保目标父目录在改名前是安全的；
+// 它不作为 RootDirectory 传入。残留风险：父目录在校验后被换链，需
+// NtSetInformationFile(RootDirectory) 才能彻底消除，见 docs 勘误 §11.6。
+func renameByHandle(src, dstDir *os.File, fullPath string, replace bool) error {
+	_ = dstDir
+	nameU16, err := windows.UTF16FromString(fullPath)
+	if err != nil {
+		return ErrInvalidPath
+	}
+	if n := len(nameU16); n > 0 && nameU16[n-1] == 0 {
+		nameU16 = nameU16[:n-1] // FileNameLength 不需要结尾 NUL
+	}
+	if len(nameU16) == 0 {
 		return ErrInvalidPath
 	}
 	size := int(unsafe.Sizeof(fileRenameInfo{})) + (len(nameU16)-1)*2
@@ -105,8 +114,8 @@ func renameByHandle(src, dstDir *os.File, name string, replace bool) error {
 	if replace {
 		ri.ReplaceIfExists = 1
 	}
-	ri.RootDirectory = windows.Handle(dstDir.Fd())
-	ri.FileNameLength = uint32(len(nameU16) * 2) // 含结尾 NUL
+	ri.RootDirectory = 0
+	ri.FileNameLength = uint32(len(nameU16) * 2)
 	copy(unsafe.Slice(&ri.FileName[0], len(nameU16)), nameU16)
 	return windows.SetFileInformationByHandle(windows.Handle(src.Fd()),
 		windows.FileRenameInfo, (*byte)(unsafe.Pointer(&buf[0])), uint32(size))

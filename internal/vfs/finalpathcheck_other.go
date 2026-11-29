@@ -18,7 +18,7 @@ func openOperationDirHandle(root, dir string) (*os.File, error) {
 	return nil, ErrNotSupported
 }
 
-func renameByHandle(src, dstDir *os.File, name string, replace bool) error {
+func renameByHandle(src, dstDir *os.File, fullPath string, replace bool) error {
 	return ErrNotSupported
 }
 

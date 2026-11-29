@@ -852,7 +852,9 @@ func (l *LocalFS) Rename(oldPath, newPath string, replace bool) error {
 			_ = f.Close()
 			return derr
 		}
-		err = renameByHandleFn(f, dirf, filepath.Base(dst), replaceExisting || sameObject)
+		// Win32 的 FileRenameInfo 要求完整目标路径（且 RootDirectory 必须为 NULL），
+		// dirf 仍要先打开并校验，保证目标父目录在这一刻是安全的。
+		err = renameByHandleFn(f, dirf, dst, replaceExisting || sameObject)
 		_ = dirf.Close()
 		_ = f.Close()
 		if err != nil {
