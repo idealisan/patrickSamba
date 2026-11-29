@@ -447,6 +447,11 @@ func (r *Responder) xaddrs(ifIndex int) string {
 			ips = append(ips, v6...)
 		}
 	}
+	// 链路本地地址（fe80::/10）不能出现在 XAddrs 里：它没有跨网段作用域，
+	// Windows 拿到 http://[fe80::...]:5357/... 之后连接必然失败，而且可能
+	// 因此直接放弃整条 ProbeMatch、不去取元数据，表现为「网络列表里看不到」。
+	// 全局 IPv6 与 IPv4 都保留。
+	ips = filterXAddrsIPs(ips)
 	if len(ips) == 0 {
 		return ""
 	}
@@ -462,6 +467,18 @@ func (r *Responder) xaddrs(ifIndex int) string {
 		out = append(out, fmt.Sprintf("http://%s:%d/%s", host, r.metaPort, r.dev.UUID))
 	}
 	return strings.Join(out, " ")
+}
+
+// filterXAddrsIPs 去掉不可作为 WS-Transfer 元数据端点宣告的地址。
+func filterXAddrsIPs(ips []net.IP) []net.IP {
+	out := make([]net.IP, 0, len(ips))
+	for _, ip := range ips {
+		if ip == nil || ip.IsLinkLocalUnicast() || ip.IsLoopback() || ip.IsUnspecified() {
+			continue
+		}
+		out = append(out, ip)
+	}
+	return out
 }
 
 // isAddress 报告 addr 是否指向本设备。
