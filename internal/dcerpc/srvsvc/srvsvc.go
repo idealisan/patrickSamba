@@ -124,7 +124,7 @@ func (h *Handler) handleBind(pdu *dcerpc.PDU) []byte {
 	if !ok {
 		return dcerpc.MarshalBindNak(pdu.CallID, 0x0002) // provider rejection
 	}
-	return dcerpc.MarshalBindAck(pdu.CallID, secAddr, results, pdu.MaxRecvFrag)
+	return dcerpc.MarshalBindAck(pdu.CallID, secAddr, results, pdu.MaxRecvFrag, pdu.AssocGroupID)
 }
 
 func (h *Handler) handleRequest(pdu *dcerpc.PDU) ([]byte, error) {

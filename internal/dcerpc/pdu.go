@@ -180,10 +180,12 @@ func NegotiateResults(elems []ContextElem, iface UUID) ([]Result, bool) {
 		// 特性协商上下文优先判断：它的 abstract syntax 仍然是目标接口，
 		// 区分点在 transfer syntax。
 		feature := false
+		var featureBits uint16
 		hasNDR32 := false
 		for _, ts := range e.TransferSyntaxes {
-			if _, ok := IsBindTimeFeature(ts.UUID); ok {
+			if bits, ok := IsBindTimeFeature(ts.UUID); ok {
 				feature = true
+				featureBits = bits
 			}
 			if ts.UUID.Equal(NDR32TransferSyntax) {
 				hasNDR32 = true
@@ -192,8 +194,13 @@ func NegotiateResults(elems []ContextElem, iface UUID) ([]Result, bool) {
 
 		switch {
 		case feature:
-			// 本端不支持安全上下文复用与 orphan 保活，特性位回 0。
-			results = append(results, Result{Result: ResultNegotiateAck})
+			// MS-RPCE §3.3.1.5.3：reason 回服务端支持的特性位交集，
+			// transfer syntax 置 0。与 Manticore / Samba 对齐：只宣称支持
+			// KeepConnectionOnOrphan(0x02)，不支持 SecurityContextMultiplexing(0x01)。
+			results = append(results, Result{
+				Result: ResultNegotiateAck,
+				Reason: featureBits & 0x0002,
+			})
 		case !e.AbstractSyntaxUUID.Equal(iface):
 			results = append(results, Result{
 				Result: ResultProviderReject,
@@ -422,9 +429,14 @@ func NewHeader(ptype uint8, callID uint32) Header {
 // secAddr 形如 `\PIPE\srvsvc`，**不要**自带 NUL —— 本函数负责补上，
 // 且 p_len 计入这个 NUL（Samba 的 IDL 是 `[value(strlen(x)+1)] uint16 size`）。
 // results 必须与客户端 bind 的 p_context_elem 一一对应，见 NegotiateResults。
-func MarshalBindAck(callID uint32, secAddr string, results []Result, maxFrag uint16) []byte {
+func MarshalBindAck(callID uint32, secAddr string, results []Result, maxFrag uint16, assocGroup uint32) []byte {
 	if maxFrag == 0 {
 		maxFrag = 4280 // 常见默认值（Windows 客户端通常声明 4280）
+	}
+	// C706 §12.6.4.3：客户端发 0 表示"请分配"，服务端必须回非零组号。
+	// Manticore 用 0x1234；Windows 收到 0 会认为绑定没完成并重发 Bind。
+	if assocGroup == 0 {
+		assocGroup = 0x1234
 	}
 	// port_any_t：空地址写成 p_len=0 且不跟字符串（Manticore / Windows 兼容）；
 	// 非空时 p_len 含结尾 NUL（C706 §12.6.4.4）。
@@ -446,7 +458,7 @@ func MarshalBindAck(callID uint32, secAddr string, results []Result, maxFrag uin
 	body := make([]byte, 0, 64)
 	body = append(body, le16(maxFrag)...)
 	body = append(body, le16(maxFrag)...)
-	body = append(body, le32(0)...) // assoc_group_id（0 = 服务端自选）
+	body = append(body, le32(assocGroup)...)
 	body = append(body, le16(uint16(len(secBytes)))...)
 	body = append(body, secBytes...)
 	body = pad4(body)

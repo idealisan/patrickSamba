@@ -10,7 +10,7 @@ var le = binary.LittleEndian
 func TestMarshalBindAckRoundTrip(t *testing.T) {
 	const sec = "\x5C\x50\x49\x50\x45\x5C\x73\x72\x76\x73\x76\x63" // "\PIPE\srvsvc"
 	xfer := TransferSyntax{UUID: NDR32TransferSyntax, Version: NDR32TransferVersion}
-	b := MarshalBindAck(0x1234, sec, []Result{{Result: ResultAcceptance, Syntax: xfer}}, 4280)
+	b := MarshalBindAck(0x1234, sec, []Result{{Result: ResultAcceptance, Syntax: xfer}}, 4280, 0)
 
 	pdu, err := ParsePDU(b)
 	if err != nil {
@@ -21,6 +21,9 @@ func TestMarshalBindAckRoundTrip(t *testing.T) {
 	}
 	if pdu.CallID != 0x1234 {
 		t.Errorf("CallID = %#x, want 0x1234", pdu.CallID)
+	}
+	if pdu.AssocGroupID != 0x1234 {
+		t.Errorf("AssocGroupID = %#x, want 0x1234（客户端传 0 时服务端必须分配非零值）", pdu.AssocGroupID)
 	}
 	if pdu.SecAddr != sec {
 		t.Errorf("SecAddr = %q, want %q", pdu.SecAddr, sec)
@@ -167,11 +170,11 @@ func TestNegotiateResultsFromCapture(t *testing.T) {
 		results[0].Syntax.Version != 2 {
 		t.Errorf("results[0] = %+v, want acceptance + NDR32 v2", results[0])
 	}
-	if results[1].Result != ResultNegotiateAck || results[1].Reason != 0 {
-		t.Errorf("results[1] = %+v, want negotiate_ack + 特性位 0", results[1])
+	if results[1].Result != ResultNegotiateAck || results[1].Reason != 0x0002 {
+		t.Errorf("results[1] = %+v, want negotiate_ack + 特性位 0x0002", results[1])
 	}
 
-	ack := MarshalBindAck(pdu.CallID, `\PIPE\srvsvc`, results, 4280)
+	ack := MarshalBindAck(pdu.CallID, `\PIPE\srvsvc`, results, 4280, pdu.AssocGroupID)
 	// 16 头 + (2+2+4) + (2 + 13 sec_addr + 1 对齐) + 4 + 2*24 = 92
 	if len(ack) != 92 {
 		t.Fatalf("bind_ack 长度 = %d, want 92", len(ack))
